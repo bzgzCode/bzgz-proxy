@@ -89,7 +89,7 @@ class App {
 const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
 
 async function boot(secretHex, extraEnv = {}, ip = '1.1.1.1') {
-  const env = { MTSECRET: secretHex, FASTDIAL: '0', ...extraEnv };
+  const env = { MTSECRET: secretHex, FASTDIAL: '0', FASTBRIDGE: '0', ...extraEnv };
   const S = Buffer.from(secretHex, 'hex');
   const cap = crypto.createHmac('sha256', S).update('tdesktop-web-proxy-bridge-v1\nworker.test').digest('base64url');
   const r = await worker.fetch(new Request(`${BASE}/?bridge=${cap}`), env, ctx);
@@ -147,8 +147,8 @@ const eq = (a, b, msg) => { if (!Buffer.from(a).equals(Buffer.from(b))) throw ne
 const ok = (c, msg) => { if (!c) throw new Error(msg); };
 const HEX = () => crypto.randomBytes(16).toString('hex');
 
-async function session1({ tag, dc, secret = HEX(), n = 3, sizes = [40, 400, 3000], split = false, piece = 7, id = 1 }) {
-  const c = await boot(secret), { app } = c, before = ups.length;
+async function session1({ tag, dc, secret = HEX(), n = 3, sizes = [40, 400, 3000], split = false, piece = 7, id = 1, env = {} }) {
+  const c = await boot(secret, env), { app } = c, before = ups.length;
   const ci = clientInit(c.S16, tag, dc);
   app.send(1, id);
   const pkts = sizes.map((s) => packet(tag, crypto.randomBytes(s)));
@@ -228,6 +228,22 @@ test('speculative connect: hit reuses the pre-dialed socket, miss closes it', as
   c = await boot(HEX(), { FASTDIAL: '1' }); before = ups.length;
   c.app.send(1, 1); await waitFor(() => ups.length === before + 1).catch(() => { throw new Error('step6'); }); c.app.send(2, 1, crypto.randomBytes(64));
   await waitFor(() => c.app.closed(1)).catch(() => { throw new Error('step7'); }); await waitFor(() => ups[before].closed).catch(() => { throw new Error('step8'); }); c.stop();
+});
+test('fast bridge: local HELLO + warm lane pool, ids rewritten both ways', async () => {
+  const E = { FASTBRIDGE: '1', FASTDIAL: '1' };
+  let r = await session1({ tag: 'efefefef', dc: 2, id: 7, env: E });          // warm lane used (or cold fallback), app id 7 must come back intact
+  r.up.send(crypto.randomBytes(64)); await waitFor(() => r.app.data(7).length >= 1234 + 64).catch(() => { throw new Error('data ' + r.app.data(7).length); });
+  r.app.send(3, 7); await waitFor(() => r.up.closed).catch(() => { throw new Error('closed? ' + r.up.closed); }); r.c.stop();
+  r = await session1({ tag: 'eeeeeeee', dc: -3, id: 4242, env: { FASTBRIDGE: '1' } });
+  ok(r.up.dc === 3 && r.up.media, 'media dc via warm lane'); r.c.stop();
+  const c = await boot(HEX(), { FASTBRIDGE: '1' }); await sleep(60);                             // two lanes in a row, second after pool refill
+  for (const id of [11, 12]) {
+    const ci = clientInit(c.S16, 'efefefef', 2), pk = packet('efefefef', crypto.randomBytes(48)), before = ups.length;
+    c.app.send(1, id); c.app.send(2, id, Buffer.concat([ci.wire, ci.enc.update(pk)]));
+    await waitFor(() => ups.length > before && ups[before].got.length >= pk.length); eq(ups[before].got, pk);
+    ups[before].send(Buffer.from('ping')); await waitFor(() => c.app.data(id).length >= 4); await sleep(40);
+  }
+  c.stop();
 });
 test('wrong tag in init -> lane closed, no upstream', async () => {
   const c = await boot(HEX()), { app } = c, before = ups.length;

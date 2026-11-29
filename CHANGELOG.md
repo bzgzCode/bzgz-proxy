@@ -1,5 +1,13 @@
 # Changelog
 
+## 7.4 (core v6.1, bundle v10)
+
+- **Fewer round trips when Telegram connects** (the number Telegram shows as "ping" is the whole connection set-up, roughly 8 round trips):
+  - The bridge page now answers Telegram's HELLO locally (the session token is embedded in the page, which is already protected by the secret link), saving one round trip.
+  - The bridge keeps two WebSocket lanes open in advance; a new Telegram connection takes a ready one instead of opening a new TCP/TLS/WebSocket connection (frame ids are rewritten in both directions). Unused ready lanes are closed after 45 s and refilled only while the proxy is in use; the server also drops a never-used lane after 75 s.
+  - The speculative Telegram dial now starts when the lane is actually opened.
+  - Both can be disabled with the `FASTBRIDGE=0` variable. Cost: a few extra requests against the free daily quota.
+
 ## 7.3 (core v6, bundle v9)
 
 - **Lower connect latency:** the core now dials the most likely Telegram data centre the moment a lane opens and reuses that socket when the client's handshake agrees (saves about one client round trip per connection; a wrong guess is closed). Disable with the `FASTDIAL=0` variable.

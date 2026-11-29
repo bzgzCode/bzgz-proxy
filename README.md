@@ -1,23 +1,42 @@
-# Bzgz Proxy
+<div align="center">
 
-A Telegram bot + Mini App that lets anyone deploy personal **Telegram WEB proxies** on **their own Cloudflare account** — free tier, no VPS, no server to maintain.
+<img src="docs/banner.png" alt="Bzgz WEB Proxy" width="100%">
+
+# Bzgz WEB Proxy
+
+**Your own Telegram proxy on your own free Cloudflare account — in seconds.**
+No VPS, no server to maintain, nothing to install.
 
 **English** · [فارسی](README.fa.md)
 
 📢 Channel: [@BzgzCode](https://t.me/BzgzCode) · 🤖 Bot: [@ProxyBzgzBot](https://t.me/ProxyBzgzBot)
 
+</div>
+
+---
+
+## What is it?
+
+A Telegram **bot + Mini App** that deploys personal **Telegram WEB proxies** to **each user's own Cloudflare account**. You give a Cloudflare API token once; the bot creates the proxy, hands you the link, and keeps an eye on it. The token is used for one API call and is **never stored**.
+
+You can run your own copy of the bot (see [Quick start](#quick-start)) or use the public one: [@ProxyBzgzBot](https://t.me/ProxyBzgzBot).
+
 ## Features
 
-- **One-tap proxies** — users paste a Cloudflare API token once; the bot deploys a proxy worker to *their* account. The token is used for a single API call and **never stored**.
-- **Bot + Mini App** in English, Russian and Persian.
-- **Many proxies per user** (one per family member), rename, update, delete, usage charts.
-- **Health monitoring** — owners get a Telegram message when a proxy goes down.
-- **Forced channel join** (public or private channels), lockable with `/lock on|off`, enforced in the bot *and* in the Mini App API.
-- **Proxy controls** in the Mini App: status, pause/resume, new link, update, rename, delete.
-- **Fixed server location** (Auto / Europe / USA / Asia) and **updates that keep every user's settings**.
-- **Share by name** — a friend types `saman` (+ optional password) in the bot and uses your proxy without a token; **usage page** on each proxy's own link; **manual, opt-in updates** with an in-app notice; ping test.
-- **Support tickets**, admin panel, ban/unban, broadcast.
-- **Proxy core v5** — per-deployment decoy website (Persian), keyed `/health`, constant-time checks, hedged upstream dial, lane retry (no session drops), per-IP and global lane caps, optional country allow-list.
+| | Feature | Details |
+|---|---|---|
+| 🚀 | **One-tap proxies** | Create, rename, pause/resume, update, new link, delete. Several proxies per user (30 max). |
+| 🌍 | **13 server locations** | Smart, Automatic, 🇳🇱 🇩🇪 🇬🇧 🇫🇷 🇸🇪 🇦🇪 🇧🇭 🇮🇳 🇸🇬 🇯🇵 🇺🇸 — pick a fixed one or let it choose. |
+| 🤝 | **Share by name** | A friend types a name (+ optional password) in the bot and uses your proxy without a token. 5 wrong tries → 15 min lock. |
+| 📊 | **Usage page** | Per-proxy usage on its own link, plus charts in the Mini App. |
+| ⚡ | **Ping test + Ping Doctor** | Measures delay from your phone and, when it is high, lists ordered things to try. |
+| 🆘 | **Emergency kit** | All your proxy links in one message to keep in Saved Messages. |
+| 🇮🇷 | **Country allow-list** | Optional “only Iran” (or any country list) per proxy. |
+| 🔄 | **Opt-in updates** | Updating is manual; your link and settings stay the same. |
+| ❓ | **FAQ + stability tips** | Built into the bot. |
+| 🛡️ | **Forced channel join** | Public or private channels; `/lock on\|off`. Enforced in the bot *and* the Mini App API. |
+| 🧰 | **Admin tools** | Support tickets, ban/unban, broadcast, health alerts when a proxy goes down. |
+| 🌐 | **3 languages** | English, Persian, Russian. |
 
 ## How it works
 
@@ -27,21 +46,32 @@ Telegram app ──HTTPS/WebSocket──▶ user's Cloudflare Worker (core) ─�
 Bot / Mini App (this repo's worker + D1) ┘ deploys and monitors the proxies
 ```
 
-Two kinds of workers are involved:
-
-| Worker | Where it runs | Code |
+| Worker | Runs on | Code |
 |---|---|---|
-| **Bot** (manager) | your Cloudflare account, with a D1 database | `src/worker.js`, `src/app.html` |
+| **Bot** (manager) | your Cloudflare account + a D1 database | `src/worker.js`, `src/app.html` |
 | **Proxy core** | each *user's* own Cloudflare account | `src/core.html` (deployed by the bot) |
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## About ping (please read)
+
+The number Telegram shows as “ping” is the time to **set up a brand-new connection** (about 8 round trips: TCP/TLS, bridge page, session, WebSocket, then Telegram). It is not the speed of your chats or downloads — those are fast once connected.
+
+| What helps | How |
+|---|---|
+| **Core v6.1** | Dials Telegram ahead of time; answers the session HELLO locally; keeps two ready WebSocket lanes (opt out with `FASTBRIDGE=0` / `FASTDIAL=0`). |
+| **Location** | Try Smart, 🇳🇱, 🇩🇪 and compare with the in-panel ping test. |
+| **Several proxies + “Auto-switch proxies”** | Telegram picks the fastest one for you. |
+| **Fresh route** | Toggle airplane mode for 5 s, or switch Wi-Fi ↔ mobile data. |
+
+Most of the delay is your ISP's route to Cloudflare, which no proxy can change. Real-world results vary by operator and hour (typically 300–600 ms on mobile networks after updating).
 
 ## Quick start
 
-Requirements: Node.js 18+, a Cloudflare account, a bot token from [@BotFather](https://t.me/BotFather), your numeric Telegram id.
+**You need:** Node.js 18+, a Cloudflare account, a bot token from [@BotFather](https://t.me/BotFather), and your numeric Telegram id (from [@userinfobot](https://t.me/userinfobot)).
 
 ```bash
-git clone https://github.com/<you>/bzgz-proxy && cd bzgz-proxy
+git clone https://github.com/bzgzCode/bzgz-proxy && cd bzgz-proxy
 npm install
 npx wrangler d1 create bzgz-proxy      # copy database_id into wrangler.toml
 npm run db:init
@@ -49,11 +79,47 @@ npm run db:init
 npx wrangler secret put BOT_TOKEN
 npx wrangler secret put WH_SECRET      # any long random string
 npm run deploy
-# open once in a browser to register webhook, menu and commands:
+# open once in a browser to register the webhook, menu and commands:
 # https://<your-worker>.workers.dev/setup/<WH_SECRET>
 ```
 
 Full guide: [docs/SETUP.md](docs/SETUP.md) · [فارسی](docs/SETUP.fa.md)
+
+To **update** later, run `npm run deploy` again — users' data is kept. Each proxy owner then taps *Update* in the panel (optional).
+
+## Configuration
+
+| Where | Name | Purpose |
+|---|---|---|
+| Bot worker (secret) | `BOT_TOKEN` | Token from @BotFather |
+| Bot worker (secret) | `WH_SECRET` | Random string in the webhook / setup URL |
+| Bot worker (var) | `OWNER_ID` | Your numeric Telegram id (the owner) |
+| Bot worker | `DB` | D1 binding |
+| Proxy (optional) | `GEO` | Country allow-list, e.g. `IR` (also a switch in the panel) |
+| Proxy (optional) | `FASTDIAL` / `FASTBRIDGE` | Set to `0` to disable the speed-ups |
+| Proxy (optional) | `LANES_PER_IP` / `MAX_LANES` | Connection caps (defaults 1024 / 2000) |
+
+## Security at a glance
+
+| Topic | What we do |
+|---|---|
+| Cloudflare tokens | Used for one API call, never stored or logged; the chat message holding it is deleted. |
+| Token scope | The link pre-selects only *Workers Scripts: Edit* and *Account Settings: Read*. |
+| Mini App auth | Telegram `initData` HMAC, 24 h max age, constant-time compare. |
+| Webhook | Secret in the URL **and** Telegram's secret-token header. |
+| Share passwords | PBKDF2-SHA256, per-share salt, lockout after 5 failures. |
+| Proxy links | Random secret per proxy; *New link* rotates it. Unknown visitors see a decoy website. |
+| Telegram traffic | End-to-end protected by Telegram's own encryption; the proxy only forwards it. |
+
+This is a **censorship-circumvention** tool, not an anonymity tool: Cloudflare can see IPs, timing and volume (not content). Details and reporting: [SECURITY.md](SECURITY.md).
+
+## Limits
+
+| Limit | Note |
+|---|---|
+| 100,000 requests/day per Cloudflare account (free plan) | Every Telegram connection is a request. The panel warns at 80,000; running out is a common reason a busy proxy drops. |
+| `*.workers.dev` | Blocked in some countries. A custom domain helps but is not set up automatically. |
+| Terms | Each user deploys to **their own** account and must follow Cloudflare's Terms and local law. |
 
 ## Tests
 
@@ -61,15 +127,10 @@ Full guide: [docs/SETUP.md](docs/SETUP.md) · [فارسی](docs/SETUP.fa.md)
 npm test      # Node 22+
 ```
 
-The end-to-end suite simulates a Telegram client, the bridge page, the worker and Telegram's upstream (using `node:crypto` for the client/upstream side). It does **not** talk to real Telegram or Cloudflare, so behaviour with real clients can still differ.
+The end-to-end suite simulates a Telegram client, the bridge page, the worker and Telegram's upstream. It does **not** talk to real Telegram or Cloudflare, so behaviour with real clients can still differ.
 
-## Limits and disclaimer
+## Contributing · Security · License
 
-- Cloudflare's free plan has request and CPU limits (e.g. 100,000 requests/day per account). Heavy use may be throttled.
-- `*.workers.dev` hostnames are blocked in some countries. A custom domain on Cloudflare helps, but is not set up automatically.
-- Each user deploys to **their own** account and is responsible for complying with Cloudflare's Terms of Service and the laws that apply to them. Review the terms before running a proxy.
-- Not affiliated with or endorsed by Telegram or Cloudflare. Provided "as is", without warranty (see [LICENSE](LICENSE)).
+[CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [CHANGELOG.md](CHANGELOG.md) · [MIT License](LICENSE)
 
-## Contributing, security, license
-
-[CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) · [MIT License](LICENSE)
+Not affiliated with or endorsed by Telegram or Cloudflare. Provided “as is”, without warranty.

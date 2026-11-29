@@ -10,8 +10,8 @@ The user's Cloudflare token is read from the request, used for the Cloudflare AP
 
 ## Proxy core flow
 1. The Telegram app loads `/?bridge=<HMAC(secret, host)>` — a sandboxed page with a strict CSP.
-2. The page posts `HELLO` to `/api/v1/session` with a short-lived bootstrap token and receives a session token.
-3. Each Telegram connection opens a WebSocket (`/api/v1/ws`) with sub-protocol `tproxy-lane-v1.<session>.<lane id>`.
+2. The page answers `HELLO` locally using a session token embedded in the page (or, with `FASTBRIDGE=0`, posts it to `/api/v1/session` with a short-lived bootstrap token) and pre-opens two spare WebSocket lanes.
+3. Each Telegram connection takes a ready lane (or opens a WebSocket) (`/api/v1/ws`) with sub-protocol `tproxy-lane-v1.<session>.<lane id>`.
 4. The lane decrypts the client's obfuscated2 stream, re-encrypts it with a fresh key, and forwards it to `kwsN.web.telegram.org/apiws`.
 5. Credit-based flow control; downstream frames are at most 64 KiB.
 6. Every unknown request gets a decoy website (Persian, different per hostname). `/health` answers only with header `x-k: <SECRET>`.

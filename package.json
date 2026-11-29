@@ -1,6 +1,6 @@
 {
   "name": "bzgz-proxy",
-  "version": "4.0.0",
+  "version": "7.4.0",
   "private": true,
   "license": "MIT",
   "engines": { "node": ">=18" },
