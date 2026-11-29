@@ -4,6 +4,8 @@ A Telegram bot + Mini App that lets anyone deploy personal **Telegram WEB proxie
 
 **English** · [فارسی](README.fa.md)
 
+📢 Channel: [@BzgzCode](https://t.me/BzgzCode) · 🤖 Bot: [@ProxyBzgzBot](https://t.me/ProxyBzgzBot)
+
 ## Features
 
 - **One-tap proxies** — users paste a Cloudflare API token once; the bot deploys a proxy worker to *their* account. The token is used for a single API call and **never stored**.
