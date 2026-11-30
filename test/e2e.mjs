@@ -245,6 +245,15 @@ test('fast bridge: local HELLO + warm lane pool, ids rewritten both ways', async
   }
   c.stop();
 });
+test('ping probe /_t/<secret>: Telegram dial time, CORS, owner only', async () => {
+  const env = { MTSECRET: HEX(), SECRET: 'owner-probe-secret' }, before = ups.length;
+  let r = await worker.fetch(new Request(BASE + '/_t/owner-probe-secret'), env, ctx);
+  const j = await r.json(); ok(j.ok === true && j.ms >= 0 && typeof j.v === 'string', 'probe answers');
+  ok(r.headers.get('access-control-allow-origin') === '*', 'CORS for the panel');
+  await waitFor(() => ups.length > before && ups[before].closed); ok(ups[before].dc === 2, 'dialed dc2 and closed it');
+  r = await worker.fetch(new Request(BASE + '/_t/wrong'), env, ctx); ok(!(r.headers.get('content-type') || '').includes('json'), 'wrong secret gets the decoy');
+  r = await worker.fetch(new Request(BASE + '/_t/owner-probe-secret'), { MTSECRET: env.MTSECRET }, ctx); ok(!(r.headers.get('content-type') || '').includes('json'), 'no SECRET configured: decoy');
+});
 test('wrong tag in init -> lane closed, no upstream', async () => {
   const c = await boot(HEX()), { app } = c, before = ups.length;
   app.send(1, 1); app.send(2, 1, crypto.randomBytes(64));

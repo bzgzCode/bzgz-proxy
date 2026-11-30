@@ -62,3 +62,15 @@ CREATE TABLE IF NOT EXISTS shares (
   uses INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_shares_pid ON shares(pid);
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  uid INTEGER NOT NULL DEFAULT 0,
+  pid TEXT,
+  kind TEXT NOT NULL,
+  info TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_events_uid ON events(uid, id);
+CREATE INDEX IF NOT EXISTS idx_events_pid ON events(pid, id);
+CREATE INDEX IF NOT EXISTS idx_events_kind ON events(kind, id);
+CREATE INDEX IF NOT EXISTS idx_usage_day ON usage(day);

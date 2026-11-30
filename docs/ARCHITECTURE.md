@@ -22,3 +22,7 @@ users, proxies (id, owner, name, URLs, per-proxy secret), usage counters per day
 
 ## Tests
 `test/e2e.mjs` wires a fake Telegram client → the real bridge script served by the worker → the worker → a fake upstream. Client and upstream crypto uses `node:crypto` so it is independent of the core's WebCrypto code.
+
+
+## Ping probe
+`GET /_t/<SECRET>` (owner secret in the path, otherwise decoy) dials Telegram DC2 once, closes it and returns `{ok, ms, v, c}` (`ms` = time to open the upstream WebSocket, `c` = Cloudflare data centre) with CORS `*`. The Mini App measures the whole round trip and subtracts `ms` to show the *you → Cloudflare* part. *Auto-fix* in the panel calls the normal `update` API once per location (token is sent each time, never stored), probes, and keeps the fastest.

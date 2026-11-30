@@ -4,7 +4,7 @@
 import PROXY_CODE from './core.html';
 import APP_HTML from './app.html';
 
-const BUNDLE = 'v10'; // bumped whenever the proxy code changes; users update their proxies themselves, nothing is ever pushed automatically
+const BUNDLE = 'v11'; // bumped whenever the proxy code changes; users update their proxies themselves, nothing is ever pushed automatically
 // Wrapper placed in front of the unmodified proxy core: serves the private usage page at /_u/<secret>, everything else goes to the core.
 const WRAP = `import core from './core.js';
 const E = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -59,6 +59,27 @@ const all = async (env, sql, ...a) => (await bind(env, sql, a).all()).results;
 const run = (env, sql, ...a) => bind(env, sql, a).run();
 const metaGet = async (env, k) => (await one(env, 'SELECT v FROM meta WHERE k=?', k))?.v;
 const metaSet = (env, k, v) => run(env, 'INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', k, v);
+// Many meta keys in as few D1 round trips as possible (D1 allows 100 bound values per statement; keys are looked up by primary key)
+async function metaMany(env, keys) {
+  const out = {};
+  if (!keys.length) return out;
+  const chunks = []; for (let i = 0; i < keys.length; i += 90) chunks.push(keys.slice(i, i + 90));
+  const res = await env.DB.batch(chunks.map((c) => bind(env, `SELECT k,v FROM meta WHERE k IN (${c.map(() => '?').join(',')})`, c)));
+  for (const r of res) for (const x of r.results) out[x.k] = x.v;
+  return out;
+}
+const pmOf = (v) => { try { const o = JSON.parse(v || '{}'); return { fav: !!o.f, tag: o.t || '' }; } catch { return { fav: false, tag: '' }; } };
+const PFX = ['off:', 'pl:', 'ver:', 'geo:', 'pm:'];
+const metaOfProxies = async (env, ids) => metaMany(env, ids.flatMap((id) => PFX.map((p) => p + id)));
+// Event log (outages, security, activity, errors). Best effort: logging must never break the request that caused it.
+// Nothing secret goes in: tokens, account ids and bot tokens are scrubbed before saving.
+const scrub = (x) => String(x ?? '').replace(/cf[a-z]{1,3}_[A-Za-z0-9_-]{16,}/g, '[token]').replace(/\d{8,10}:[A-Za-z0-9_-]{30,}/g, '[bot]').replace(/\b[a-f0-9]{32}\b/gi, '[id]').slice(0, 300);
+const ev = async (env, kind, o = {}) => { try { await run(env, 'INSERT INTO events(ts,uid,pid,kind,info) VALUES(?,?,?,?,?)', Date.now(), Number(o.uid) || 0, o.pid || null, kind, o.info == null ? null : scrub(typeof o.info === 'string' ? o.info : JSON.stringify(o.info))); } catch {} };
+// Telegram alerts a user can switch off one by one (stored as the list of switched-off kinds); the master switch stays users.notify
+const PREF_KEYS = ['down', 'quota', 'sec'];
+const prefsOf = async (env, uid) => { let off = []; try { off = JSON.parse((await metaGet(env, 'np:' + uid)) || '[]'); } catch {} return Object.fromEntries(PREF_KEYS.map((k) => [k, !off.includes(k)])); };
+const wants = async (env, uid, k) => (await prefsOf(env, uid))[k] !== false;
+const durOf = (r) => { try { return JSON.parse(r.info || '{}'); } catch { return {}; } };
 const role = async (env, id) => (id === OWNER(env) ? 'owner' : (await one(env, 'SELECT id FROM admins WHERE id=?', id)) ? 'admin' : 'user');
 
 /* ---------- security helpers ---------- */
@@ -85,6 +106,11 @@ const SCHEMA = [
   'CREATE INDEX IF NOT EXISTS idx_msgs_tid ON msgs(tid)',
   'CREATE TABLE IF NOT EXISTS shares (alias TEXT PRIMARY KEY, pid TEXT NOT NULL, uid INTEGER NOT NULL, salt TEXT NOT NULL DEFAULT \'\', hash TEXT NOT NULL DEFAULT \'\', created INTEGER NOT NULL DEFAULT 0, fails INTEGER NOT NULL DEFAULT 0, lock INTEGER NOT NULL DEFAULT 0, uses INTEGER NOT NULL DEFAULT 0)',
   'CREATE UNIQUE INDEX IF NOT EXISTS idx_shares_pid ON shares(pid)',
+  'CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, uid INTEGER NOT NULL DEFAULT 0, pid TEXT, kind TEXT NOT NULL, info TEXT)',
+  'CREATE INDEX IF NOT EXISTS idx_events_uid ON events(uid, id)',
+  'CREATE INDEX IF NOT EXISTS idx_events_pid ON events(pid, id)',
+  'CREATE INDEX IF NOT EXISTS idx_events_kind ON events(kind, id)',
+  'CREATE INDEX IF NOT EXISTS idx_usage_day ON usage(day)',
 ];
 let schemaOk = false;
 async function ensureSchema(env) {
@@ -117,13 +143,14 @@ async function handle(req, env, ctx) {
 /* ================= usage reports from proxies ================= */
 async function report(env, req) {
   const b = await req.json().catch(() => ({}));
-  const p = await one(env, 'SELECT id,secret FROM proxies WHERE id=?', String(b.p));
+  const p = await one(env, 'SELECT p.id,p.secret,p.fail,p.name,p.uid,u.notify,u.lang FROM proxies p JOIN users u ON u.id=p.uid WHERE p.id=?', String(b.p));
   if (!p || !eq(p.secret, b.k)) return new Response('no', { status: 403 });
   const r = Math.min(1e6, Math.max(0, Number(b.r) | 0)), by = Math.min(5e10, Math.max(0, Number(b.b) || 0));
   await env.DB.batch([
     bind(env, 'INSERT INTO usage(pid,day,req,bytes) VALUES(?,?,?,?) ON CONFLICT(pid,day) DO UPDATE SET req=req+excluded.req, bytes=bytes+excluded.bytes', [p.id, day(), r, by]),
     bind(env, 'UPDATE proxies SET seen=?, fail=0 WHERE id=?', [Date.now(), p.id]),
   ]);
+  if (p.fail > 0) await markUp(env, p); // a report proves the proxy is alive before the next health check notices
   return new Response('ok');
 }
 
@@ -186,7 +213,7 @@ const T = {
     rmAsk: (n) => `🗑️ Remove <b>${esc(n)}</b> from your list?\n\nThe worker stays in your Cloudflare account. To delete it completely use the panel (a one-time token is needed).`, rmDone: '🗑️ Removed.',
     joinTxt: (c) => `❌ <b>Dear user</b>, to use the bot please join the channel(s) below first:\n\n${c.map((x) => '🔗 ' + chName(x)).join('\n')}\n\nThen tap “I joined”.`, joinBtn: '✅ I joined (check again)', joinGo: (c) => '📢 Join ' + (c.title || c.id), notYet: 'You have not joined yet — join first, then try again.',
     supAsk: '🆘 Write your message and send it — our team will reply here.', supOk: (id) => `✅ Message received (#${id}). We will reply soon.`, repHdr: (id) => `💬 <b>Support reply</b> (#${id})`, repBtn: '🆘 Continue chat',
-    langPick: '🌐 Choose your language:', nUp: (n) => `🟢 Proxy <b>${esc(n)}</b> is back online.`, nDown: (n) => `🔴 Proxy <b>${esc(n)}</b> is not responding. Check your Cloudflare worker.`,
+    langPick: '🌐 Choose your language:', nQuota: (n) => `⚠️ Your proxies made about <b>${n}</b> requests today. Cloudflare's free plan allows 100,000 per day per account; after that your proxies stop until tomorrow. Consider pausing proxies you do not use.`, nUp: (n) => `🟢 Proxy <b>${esc(n)}</b> is back online.`, nDown: (n) => `🔴 Proxy <b>${esc(n)}</b> is not responding. Check your Cloudflare worker.`,
     newAsk: '🚀 <b>Create proxies</b>\n\nSend a name for each person, one per line (up to 10).\nFor a single proxy just send one name.\n\n/cancel to stop.',
     credAsk: `🔐 <b>Cloudflare token</b>\n\nTap the link below, press <b>Continue → Create Token</b>, copy the token and send it here. You may add your Account ID on a second line.\n\n🔒 I delete your message immediately and never store the token.\n\n🔗 <a href="${TOKEN_URL_H}">Create the token (permissions are pre-selected)</a>\n\n/cancel to stop.`,
     building: (n) => `⏳ Creating ${n} proxy(ies)…`, made: (n) => `🎉 <b>${n} proxy(ies) ready!</b>\nTap a name to add it to Telegram.\n🔒 Your token was discarded.`,
@@ -221,7 +248,7 @@ const T = {
     rmAsk: (n) => `🗑️ Убрать <b>${esc(n)}</b> из списка?\n\nВоркер останется в вашем аккаунте Cloudflare. Для полного удаления используйте панель (нужен одноразовый токен).`, rmDone: '🗑️ Удалено.',
     joinTxt: (c) => `❌ <b>Уважаемый пользователь</b>, чтобы пользоваться ботом, сначала подпишитесь на канал(ы):\n\n${c.map((x) => '🔗 ' + chName(x)).join('\n')}\n\nЗатем нажмите «Я подписался».`, joinBtn: '✅ Я подписался (проверить)', joinGo: (c) => '📢 Подписаться: ' + (c.title || c.id), notYet: 'Вы ещё не подписались — подпишитесь и попробуйте снова.',
     supAsk: '🆘 Напишите сообщение — команда поддержки ответит здесь.', supOk: (id) => `✅ Сообщение получено (#${id}). Скоро ответим.`, repHdr: (id) => `💬 <b>Ответ поддержки</b> (#${id})`, repBtn: '🆘 Продолжить чат',
-    langPick: '🌐 Выберите язык:', nUp: (n) => `🟢 Прокси <b>${esc(n)}</b> снова работает.`, nDown: (n) => `🔴 Прокси <b>${esc(n)}</b> не отвечает. Проверьте воркер в Cloudflare.`,
+    langPick: '🌐 Выберите язык:', nQuota: (n) => `⚠️ Ваши прокси сегодня сделали около <b>${n}</b> запросов. Бесплатный тариф Cloudflare — 100 000 в день на аккаунт; после этого прокси остановятся до завтра. Приостановите ненужные прокси.`, nUp: (n) => `🟢 Прокси <b>${esc(n)}</b> снова работает.`, nDown: (n) => `🔴 Прокси <b>${esc(n)}</b> не отвечает. Проверьте воркер в Cloudflare.`,
     newAsk: '🚀 <b>Создание прокси</b>\n\nОтправьте имя для каждого человека, по одному в строке (до 10).\nДля одного прокси отправьте одно имя.\n\n/cancel — отмена.',
     credAsk: `🔐 <b>Токен Cloudflare</b>\n\nНажмите ссылку ниже, затем <b>Continue → Create Token</b>, скопируйте токен и отправьте сюда. Account ID можно добавить второй строкой.\n\n🔒 Я сразу удаляю ваше сообщение и не храню токен.\n\n🔗 <a href="${TOKEN_URL_H}">Создать токен (права уже выбраны)</a>\n\n/cancel — отмена.`,
     building: (n) => `⏳ Создаю прокси: ${n}…`, made: (n) => `🎉 <b>Готово: ${n}!</b>\nНажмите на имя, чтобы добавить в Telegram.\n🔒 Токен удалён.`,
@@ -256,7 +283,7 @@ const T = {
     rmAsk: (n) => `🗑️ <b>${esc(n)}</b> از لیست حذف بشه؟\n\nورکر توی اکانت کلودفلرت می‌مونه. برای حذف کامل از پنل استفاده کن (توکن موقت لازمه).`, rmDone: '🗑️ حذف شد.',
     joinTxt: (c) => `❌ <b>کاربر گرامی</b>، برای استفاده از ربات ابتدا در کانال(های) زیر عضو شوید:\n\n${c.map((x) => '🔗 ' + chName(x)).join('\n')}\n\nسپس روی دکمه «عضو شدم» کلیک کنید.`, joinBtn: '✅ عضو شدم (بررسی مجدد)', joinGo: (c) => '📢 عضویت در ' + (c.title || c.id), notYet: 'هنوز عضو نشدی — اول عضو شو و دوباره امتحان کن.',
     supAsk: '🆘 پیامت رو بنویس و بفرست؛ تیم پشتیبانی همین‌جا جواب میده.', supOk: (id) => `✅ پیامت ثبت شد (#${id}). به‌زودی جواب میدیم.`, repHdr: (id) => `💬 <b>پاسخ پشتیبانی</b> (#${id})`, repBtn: '🆘 ادامه‌ی گفتگو',
-    langPick: '🌐 زبان رو انتخاب کن:', nUp: (n) => `🟢 پروکسی <b>${esc(n)}</b> دوباره فعال شد.`, nDown: (n) => `🔴 پروکسی <b>${esc(n)}</b> پاسخ نمیده. ورکر کلودفلرت رو بررسی کن.`,
+    langPick: '🌐 زبان رو انتخاب کن:', nQuota: (n) => `⚠️ پروکسی‌هات امروز حدود <b>${n}</b> درخواست زدن. پلن رایگان کلودفلر روزی ۱۰۰ هزار درخواست برای هر اکانت اجازه می‌ده؛ بعدش پروکسی‌ها تا فردا از کار می‌افتن. پروکسی‌هایی که استفاده نمی‌کنی رو متوقف کن.`, nUp: (n) => `🟢 پروکسی <b>${esc(n)}</b> دوباره فعال شد.`, nDown: (n) => `🔴 پروکسی <b>${esc(n)}</b> پاسخ نمیده. ورکر کلودفلرت رو بررسی کن.`,
     newAsk: '🚀 <b>ساخت پروکسی</b>\n\nبرای هر نفر یه اسم بفرست، هر اسم توی یک خط (حداکثر ۱۰ تا).\nبرای یک پروکسی فقط یه اسم بفرست.\n\n/cancel برای لغو.',
     credAsk: `🔐 <b>توکن کلودفلر</b>\n\nروی لینک زیر بزن، <b>Continue → Create Token</b> رو بزن، توکن رو کپی کن و همین‌جا بفرست. می‌تونی Account ID رو توی خط دوم هم بذاری.\n\n🔒 پیامت رو فوراً پاک می‌کنم و توکن ذخیره نمیشه.\n\n🔗 <a href="${TOKEN_URL_H}">ساخت توکن (دسترسی‌ها از قبل انتخاب شده)</a>\n\n/cancel برای لغو.`,
     building: (n) => `⏳ در حال ساخت ${n} پروکسی…`, made: (n) => `🎉 <b>${n} پروکسی آماده شد!</b>\nروی اسم هر کدوم بزن تا به تلگرام اضافه بشه.\n🔒 توکنت دور ریخته شد.`,
@@ -410,7 +437,7 @@ const myProxies = (env, uid) => all(env, 'SELECT id,name,url,enter,secret,create
 
 // Emergency kit: every link of the user in ONE message, so it sits in the chat (and in Saved Messages if forwarded) when the network gets bad.
 async function kitText(env, L, uid) {
-  const ps = await myProxies(env, uid), off = await offSet(env);
+  const ps = await myProxies(env, uid), mm = await metaMany(env, ps.map((p) => 'off:' + p.id)), off = { has: (id) => !!mm['off:' + id] };
   if (!ps.length) return null;
   return tr(L, 'kitHead', ps.length) + '\n\n' + ps.map((p, i) => `<b>${i + 1}.</b> ${esc(p.name)}${off.has(p.id) ? ' ⏸' : ''}\n<code>${esc(p.enter)}</code>`).join('\n\n') + '\n\n' + tr(L, 'kitFoot');
 }
@@ -445,7 +472,7 @@ async function useShare(env, L, u, chat, alias, pw, silent) {
     if (pw === undefined) { await run(env, 'UPDATE users SET state=? WHERE id=?', 'sp:' + alias, u.id); await say(env, chat, tr(L, 'shPass'), cancelKb(L)); return true; }
     if (!eq(await pbk(String(pw), s.salt), s.hash)) {
       const f = s.fails + 1;
-      if (f >= 5) { await run(env, 'UPDATE shares SET fails=0, lock=? WHERE alias=?', Date.now() + 15 * 60e3, alias); await say(env, s.owner, tr('en', 'shAlert', alias)); await run(env, 'UPDATE users SET state=NULL WHERE id=?', u.id); await say(env, chat, tr(L, 'shLocked'), back(L)); }
+      if (f >= 5) { await run(env, 'UPDATE shares SET fails=0, lock=? WHERE alias=?', Date.now() + 15 * 60e3, alias); await ev(env, 'sec:lock', { uid: s.owner, info: alias }); if (await wants(env, s.owner, 'sec')) await say(env, s.owner, tr('en', 'shAlert', alias)); await run(env, 'UPDATE users SET state=NULL WHERE id=?', u.id); await say(env, chat, tr(L, 'shLocked'), back(L)); }
       else { await run(env, 'UPDATE shares SET fails=? WHERE alias=?', f, alias); await say(env, chat, tr(L, 'shBad', 5 - f), cancelKb(L)); }
       return true;
     }
@@ -595,7 +622,7 @@ async function onUpdate(env, origin, up) {
 async function listView(env, L, u) {
   const ps = await myProxies(env, u.id);
   if (!ps.length) return { text: tr(L, 'noProx'), kb: back(L, [[{ text: tr(L, 'bNew'), callback_data: 'new' }]]) };
-  const off = await offSet(env);
+  const mm = await metaMany(env, ps.map((p) => 'off:' + p.id)), off = { has: (id) => !!mm['off:' + id] };
   return { text: tr(L, 'proxHdr', ps.length), kb: back(L, ps.map((p) => [{ text: `${off.has(p.id) ? '⏸' : p.fail >= 2 ? '🔴' : '🟢'} ${p.name}`, callback_data: 'px:' + p.id }])) };
 }
 
@@ -735,9 +762,9 @@ async function api(req, env, route, origin) {
       case 'me': { const miss = await missing(env, u); if (miss.length) await joinPing(env, origin, u, miss); return ok({ user: { id: u.id, name: u.name, joined: u.joined, notify: !!u.notify, lang: LANGS[u.lang] ? u.lang : 'en', role: r }, join: miss.length > 0, broken: miss.some((c) => c.broken) }); }
       case 'chk': { await run(env, 'UPDATE users SET jchk=0 WHERE id=?', u.id); const miss = await missing(env, { ...u, jchk: 0 }); if (miss.length) await joinPing(env, origin, u, miss); return ok({ join: miss.length > 0, broken: miss.some((c) => c.broken), joined: !miss.length && !!miss.verified }); }
       case 'proxies': {
-        const ps = await myProxies(env, u.id), off = await offSet(env), lm = await locMap(env), vm = Object.fromEntries((await all(env, "SELECT k,v FROM meta WHERE k LIKE 'ver:%'")).map((r) => [r.k.slice(4), r.v])), gm = Object.fromEntries((await all(env, "SELECT k,v FROM meta WHERE k LIKE 'geo:%'")).map((r) => [r.k.slice(4), r.v])), shm = Object.fromEntries((await all(env, 'SELECT pid, alias, hash<>\'\' pw, uses FROM shares WHERE uid=?', u.id)).map((r) => [r.pid, { alias: r.alias, pw: !!r.pw, uses: r.uses }]));
+        const ps = await myProxies(env, u.id), mm = await metaOfProxies(env, ps.map((p) => p.id)), shm = Object.fromEntries((await all(env, 'SELECT pid, alias, hash<>\'\' pw, uses FROM shares WHERE uid=?', u.id)).map((r) => [r.pid, { alias: r.alias, pw: !!r.pw, uses: r.uses }]));
         const us = await all(env, 'SELECT pid, day, req, bytes FROM usage WHERE day>=? AND pid IN (SELECT id FROM proxies WHERE uid=?)', ago(6), u.id);
-        return ok({ bundle: BUNDLE, proxies: ps.map((p) => { const x = us.filter((s) => s.pid === p.id); const t = x.find((s) => s.day === day()); return { ...p, off: off.has(p.id), ver: vm[p.id] || 'v4', geo: gm[p.id] ?? null, share: shm[p.id] || null, loc: lm[p.id] || 'auto', today: { req: t?.req || 0, bytes: t?.bytes || 0 }, week: x.reduce((a, s) => a + s.bytes, 0), spark: Array.from({ length: 7 }, (_, i) => x.find((s) => s.day === ago(6 - i))?.bytes || 0) }; }) });
+        return ok({ bundle: BUNDLE, proxies: ps.map((p) => { const x = us.filter((s) => s.pid === p.id); const t = x.find((s) => s.day === day()); return { ...p, off: !!mm['off:' + p.id], ver: mm['ver:' + p.id] || 'v4', geo: mm['geo:' + p.id] ?? null, share: shm[p.id] || null, loc: mm['pl:' + p.id] || 'auto', ...pmOf(mm['pm:' + p.id]), today: { req: t?.req || 0, bytes: t?.bytes || 0 }, week: x.reduce((a, s) => a + s.bytes, 0), spark: Array.from({ length: 7 }, (_, i) => x.find((s) => s.day === ago(6 - i))?.bytes || 0) }; }) });
       }
       case 'settings': if (b.notify !== undefined) await run(env, 'UPDATE users SET notify=? WHERE id=?', b.notify ? 1 : 0, u.id); if (LANGS[b.lang]) await run(env, 'UPDATE users SET lang=? WHERE id=?', b.lang, u.id); return ok();
       case 'create': {
@@ -745,17 +772,19 @@ async function api(req, env, route, origin) {
         if (!names.length) return bad('names');
         if (await guard(env, u.id)) return bad('wait', 429);
         const made = await createProxies(env, origin, u, names, String(b.account || '').trim(), fixTok(b.token), String(b.loc || 'auto'));
+        await ev(env, 'act:create', { uid: u.id, info: { n: made.length } });
         return ok({ made }); // token goes out of scope here — nothing persisted
       }
-      case 'share_set': { const pw = String(b.password || ''), e = await setShare(env, u.id, String(b.id), b.alias, pw); return e ? bad(e) : ok({ alias: String(b.alias).trim().toLowerCase(), pw: !!pw }); }
+      case 'share_set': { const pw = String(b.password || ''), e = await setShare(env, u.id, String(b.id), b.alias, pw); if (!e) await ev(env, 'act:share', { uid: u.id, pid: String(b.id), info: { pw: !!pw } }); return e ? bad(e) : ok({ alias: String(b.alias).trim().toLowerCase(), pw: !!pw }); }
       case 'kit': { const k = await kitText(env, LANGS[u.lang] ? u.lang : 'en', u.id); if (!k) return bad('notfound'); await say(env, u.id, k, kitKb(LANGS[u.lang] ? u.lang : 'en')); return ok(); }
-      case 'share_del': await run(env, 'DELETE FROM shares WHERE pid=? AND uid=?', String(b.id), u.id); return ok();
-      case 'rename': { const nm = cleanNames([b.name])[0]; if (!nm) return bad('names'); await run(env, 'UPDATE proxies SET name=? WHERE id=? AND uid=?', nm, b.id, u.id); return ok(); }
+      case 'share_del': await run(env, 'DELETE FROM shares WHERE pid=? AND uid=?', String(b.id), u.id); await ev(env, 'act:unshare', { uid: u.id, pid: String(b.id) }); return ok();
+      case 'rename': { const nm = cleanNames([b.name])[0]; if (!nm) return bad('names'); await run(env, 'UPDATE proxies SET name=? WHERE id=? AND uid=?', nm, b.id, u.id); await ev(env, 'act:rename', { uid: u.id, pid: b.id }); return ok(); }
       case 'delete': {
         const p = await one(env, 'SELECT * FROM proxies WHERE id=? AND uid=?', b.id, u.id);
         if (!p) return bad('notfound', 404);
         if (b.token) { const token = fixTok(b.token); if (token.length < 20) return bad('creds'); const acc = await resolveAccount(token, String(b.account || '').trim()); await cf(token, 'DELETE', `/accounts/${acc}/workers/scripts/${p.id}?force=true`).catch((e) => { if (e.code !== 10007) throw e; }); } // 10007 = already gone
-        await env.DB.batch([bind(env, 'DELETE FROM proxies WHERE id=?', [p.id]), bind(env, 'DELETE FROM usage WHERE pid=?', [p.id]), bind(env, 'DELETE FROM shares WHERE pid=?', [p.id]), bind(env, 'DELETE FROM meta WHERE k IN (?,?,?,?)', ['off:' + p.id, 'pl:' + p.id, 'ver:' + p.id, 'geo:' + p.id])]);
+        await env.DB.batch([bind(env, 'DELETE FROM proxies WHERE id=?', [p.id]), bind(env, 'DELETE FROM usage WHERE pid=?', [p.id]), bind(env, 'DELETE FROM shares WHERE pid=?', [p.id]), bind(env, 'DELETE FROM meta WHERE k IN (?,?,?,?,?,?)', ['off:' + p.id, 'pl:' + p.id, 'ver:' + p.id, 'geo:' + p.id, 'pm:' + p.id, 'ff:' + p.id]), bind(env, 'DELETE FROM events WHERE pid=?', [p.id])]);
+        await ev(env, 'act:delete', { uid: u.id, info: { name: p.name } });
         return ok();
       }
       case 'update': { // redeploy newest core; needs a one-time token
@@ -769,6 +798,7 @@ async function api(req, env, route, origin) {
         if (b.geo === 'IR' || b.geo === '') await metaSet(env, 'geo:' + p.id, b.geo);
         const d = await deploy(token, acc, p.id, { MTSECRET: psec, PID: p.id, SECRET: p.secret, REPORT: origin + '/r', ...(await geoVars(env, p.id)) }, { keep: true, loc });
         await afterDeploy(env, token, acc, p, loc, d.placed); // same link, same custom settings, still paused if it was paused
+        await ev(env, 'act:update', { uid: u.id, pid: p.id, info: { loc } });
         return ok({ enter: link, placed: d.placed });
       }
       case 'rotate': { // brand-new secret → the old link stops working everywhere
@@ -780,6 +810,7 @@ async function api(req, env, route, origin) {
         const d = await deploy(token, acc, p.id, { MTSECRET: psec, PID: p.id, SECRET: p.secret, REPORT: origin + '/r', ...(await geoVars(env, p.id)) }, { keep: true, loc });
         await run(env, 'UPDATE proxies SET enter=?, fail=0 WHERE id=?', link, p.id);
         await afterDeploy(env, token, acc, p, loc, d.placed);
+        await ev(env, 'sec:rotate', { uid: u.id, pid: p.id });
         return ok({ enter: link });
       }
       case 'power': { // pause / resume = switch the worker's workers.dev address off / on (reversible, nothing is deleted)
@@ -789,7 +820,95 @@ async function api(req, env, route, origin) {
         const on = !!b.on;
         await cf(token, 'POST', `/accounts/${acc}/workers/scripts/${p.id}/subdomain`, { enabled: on, previews_enabled: false });
         if (on) { await run(env, 'DELETE FROM meta WHERE k=?', 'off:' + p.id); await run(env, 'UPDATE proxies SET fail=0 WHERE id=?', p.id); } else await metaSet(env, 'off:' + p.id, '1');
+        await ev(env, 'act:power', { uid: u.id, pid: p.id, info: { on } });
         return ok({ off: !on });
+      }
+      /* ----- organisation, history, tools ----- */
+      case 'pmeta': { // favourite flag and a short category label for one of your proxies
+        const p = await one(env, 'SELECT id FROM proxies WHERE id=? AND uid=?', b.id, u.id);
+        if (!p) return bad('notfound', 404);
+        let cur = {}; try { cur = JSON.parse((await metaGet(env, 'pm:' + p.id)) || '{}'); } catch {}
+        if (b.fav !== undefined) { if (b.fav) cur.f = 1; else delete cur.f; }
+        if (b.tag !== undefined) { const tg = String(b.tag).replace(/[<>|]/g, '').trim().slice(0, 16); if (tg) cur.t = tg; else delete cur.t; }
+        if (cur.f || cur.t) await metaSet(env, 'pm:' + p.id, JSON.stringify(cur)); else await run(env, 'DELETE FROM meta WHERE k=?', 'pm:' + p.id);
+        return ok(pmOf(JSON.stringify(cur)));
+      }
+      case 'prefs': {
+        if (b.set && typeof b.set === 'object') { const offs = PREF_KEYS.filter((k) => b.set[k] === false); if (offs.length) await metaSet(env, 'np:' + u.id, JSON.stringify(offs)); else await run(env, 'DELETE FROM meta WHERE k=?', 'np:' + u.id); }
+        return ok({ prefs: await prefsOf(env, u.id), notify: !!u.notify });
+      }
+      case 'events': {
+        const k = ['sec', 'act'].includes(b.k) ? b.k : null;
+        const rows = k ? await all(env, 'SELECT ts,pid,kind,info FROM events WHERE uid=? AND kind LIKE ? ORDER BY id DESC LIMIT 60', u.id, k + ':%') : await all(env, "SELECT ts,pid,kind,info FROM events WHERE uid=? AND kind<>'err' ORDER BY id DESC LIMIT 60", u.id);
+        return ok({ events: rows });
+      }
+      case 'uptime': { // real numbers from the outage log: nothing is estimated beyond the check interval
+        const p = await one(env, 'SELECT id,created,fail,seen FROM proxies WHERE id=? AND uid=?', b.id, u.id);
+        if (!p) return bad('notfound', 404);
+        const now = Date.now(), rows = await all(env, "SELECT ts,kind,info FROM events WHERE pid=? AND kind IN ('down','up') AND ts>=? ORDER BY id", p.id, now - 46 * 864e5);
+        const out = outagesOf(rows, p.fail >= 2), total = (await one(env, 'SELECT COUNT(*) n FROM proxies')).n || 1;
+        const pct = (w) => { const from = Math.max(now - w * 864e5, p.created), span = now - from; if (span < 36e5) return null; let d = 0; for (const o of out) { const a = Math.max(o.s, from), z = Math.min(o.e ?? now, now); if (z > a) d += z - a; } return Math.max(0, Math.round((1 - d / span) * 1000) / 10); };
+        const t0 = Math.floor(now / 864e5) * 864e5, days = Array.from({ length: 14 }, (_, i) => { const a = t0 - (13 - i) * 864e5, z = a + 864e5; let d = 0; for (const o of out) { const x = Math.max(o.s, a), y = Math.min(o.e ?? now, z); if (y > x) d += y - x; } return { d: a, min: Math.round(d / 6e4), live: a + 864e5 > p.created }; });
+        return ok({ up7: pct(7), up30: pct(30), outages: out.slice(-10).reverse(), days, cycle: Math.ceil(total / 8) * 5, down: p.fail >= 2, seen: p.seen, since: p.created });
+      }
+      case 'token_check': { // reads what the token can do, changes nothing, stores nothing
+        if (await guard(env, u.id)) return bad('wait', 429);
+        const token = fixTok(b.token); if (token.length < 20) return bad('creds');
+        const checks = [], T = async (k, f) => { try { const info = await f(); checks.push({ k, ok: true, info: info ?? null }); return true; } catch (e) { checks.push({ k, ok: false, code: e.code || 0 }); return e; } };
+        let acc = null;
+        const r1 = await T('accounts', async () => { const l = await cf(token, 'GET', '/accounts'); if (!Array.isArray(l) || !l.length) throw new Error('none'); acc = /^[a-f0-9]{32}$/i.test(String(b.account || '')) ? String(b.account).toLowerCase() : l.length === 1 ? l[0].id : null; return l.length; });
+        if (r1 !== true) { await ev(env, 'sec:tokbad', { uid: u.id, info: 'token_check' }); return ok({ checks, account: false }); }
+        await T('active', async () => { let v; try { v = await cf(token, 'GET', '/user/tokens/verify'); } catch (e) { if (!acc) throw e; v = await cf(token, 'GET', `/accounts/${acc}/tokens/verify`); } if (v.status !== 'active') throw new Error('inactive'); return v.expires_on ? Math.max(0, Math.round((new Date(v.expires_on) - Date.now()) / 864e5)) : null; });
+        if (!acc) return ok({ checks, account: false, pick: true });
+        await T('read', () => cf(token, 'GET', `/accounts/${acc}/workers/scripts`).then(() => null));
+        await T('write', async () => { try { await cf(token, 'DELETE', `/accounts/${acc}/workers/scripts/bzgz-permission-probe?force=true`); } catch (e) { if (e.code !== 10007) throw e; } }); // deleting a script that does not exist: "not found" proves write access, nothing is changed
+        await T('subdomain', async () => { try { return !!(await cf(token, 'GET', `/accounts/${acc}/workers/subdomain`)).subdomain; } catch (e) { if (e.code === 10007) return false; throw e; } });
+        return ok({ checks, account: true });
+      }
+      case 'security': {
+        const ps = await myProxies(env, u.id), mm = await metaOfProxies(env, ps.map((p) => p.id));
+        const sh = await all(env, "SELECT hash<>'' pw FROM shares WHERE uid=?", u.id);
+        const d7 = Date.now() - 7 * 864e5;
+        const ev7 = await all(env, "SELECT kind, COUNT(*) n FROM events WHERE uid=? AND kind LIKE 'sec:%' AND ts>=? GROUP BY kind", u.id, d7);
+        return ok({ total: ps.length, outdated: ps.filter((p) => (mm['ver:' + p.id] || 'v4') !== BUNDLE).length, shares: sh.length, sharesNoPw: sh.filter((x) => !x.pw).length, geoOn: ps.filter((p) => mm['geo:' + p.id]).length, forcedJoin: await lockOn(env), ev7: Object.fromEntries(ev7.map((r) => [r.kind, r.n])), recent: await all(env, "SELECT ts,pid,kind,info FROM events WHERE uid=? AND kind LIKE 'sec:%' ORDER BY id DESC LIMIT 10", u.id), prefs: await prefsOf(env, u.id) });
+      }
+      case 'backup': {
+        const ps = await myProxies(env, u.id), mm = await metaOfProxies(env, ps.map((p) => p.id));
+        await ev(env, 'act:backup', { uid: u.id, info: { links: !!b.links, n: ps.length } });
+        return ok({ data: { app: 'bzgz-proxy', v: 1, ts: Date.now(), links: !!b.links, prefs: await prefsOf(env, u.id), proxies: ps.map((p) => ({ id: p.id, name: p.name, created: p.created, loc: mm['pl:' + p.id] || 'auto', geo: mm['geo:' + p.id] ?? null, ...pmOf(mm['pm:' + p.id]), ...(b.links ? { url: p.url, enter: p.enter, secret: p.secret } : {}) })) } });
+      }
+      case 'restore': { // names, favourites, categories, notification switches; with a "links" file also re-attaches proxies whose record was lost (they still exist on Cloudflare)
+        if (await guard(env, u.id)) return bad('wait', 429);
+        const d = b.data;
+        if (!d || d.app !== 'bzgz-proxy' || !Array.isArray(d.proxies) || d.proxies.length > 30) return bad('badfile');
+        const ids = d.proxies.map((x) => String(x && x.id)).filter((x) => /^tgp-[a-z0-9]{6}$/.test(x));
+        const have = ids.length ? await all(env, `SELECT id,uid FROM proxies WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids) : [];
+        const owner = Object.fromEntries(have.map((r) => [r.id, r.uid]));
+        let count = (await one(env, 'SELECT COUNT(*) n FROM proxies WHERE uid=?', u.id)).n || 0, add = 0, upd = 0, skip = d.proxies.length - ids.length;
+        const st = [];
+        for (const x of d.proxies) {
+          const id = String(x && x.id);
+          if (!/^tgp-[a-z0-9]{6}$/.test(id)) continue;
+          const nm = cleanNames([x.name])[0], pm = {}, tg = String(x.tag || '').replace(/[<>|]/g, '').trim().slice(0, 16);
+          if (x.fav) pm.f = 1; if (tg) pm.t = tg;
+          let fresh = false;
+          if (owner[id] === u.id) { if (nm) st.push(bind(env, 'UPDATE proxies SET name=? WHERE id=? AND uid=?', [nm, id, u.id])); upd++; }
+          else if (owner[id] !== undefined) { skip++; continue; } // someone else's proxy
+          else {
+            const url = String(x.url || ''), enter = String(x.enter || ''), secret = String(x.secret || ''), m = url.match(/^https:\/\/(tgp-[a-z0-9]{6}\.[a-z0-9-]+\.workers\.dev)$/), e2 = enter.match(/^https:\/\/t\.me\/webproxy\?server=([^&]+)&secret=([0-9a-f]{32})$/);
+            if (!m || m[1].split('.')[0] !== id || !e2 || e2[1] !== m[1] || !/^[A-Za-z0-9]{24}$/.test(secret) || count >= 30) { skip++; continue; }
+            st.push(bind(env, 'INSERT INTO proxies(id,uid,name,url,enter,secret,created) VALUES(?,?,?,?,?,?,?)', [id, u.id, nm || id, url, enter, secret, Number(x.created) || Date.now()]), bind(env, 'INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO NOTHING', ['ver:' + id, 'v4']));
+            if (LOCS[x.loc]) st.push(bind(env, 'INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', ['pl:' + id, x.loc]));
+            if (x.geo === 'IR') st.push(bind(env, 'INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', ['geo:' + id, 'IR']));
+            count++; add++; fresh = true;
+          }
+          if (pm.f || pm.t) st.push(bind(env, 'INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', ['pm:' + id, JSON.stringify(pm)]));
+          else if (!fresh) st.push(bind(env, 'DELETE FROM meta WHERE k=?', ['pm:' + id]));
+        }
+        if (d.prefs && typeof d.prefs === 'object') { const offs = PREF_KEYS.filter((k) => d.prefs[k] === false); st.push(offs.length ? bind(env, 'INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', ['np:' + u.id, JSON.stringify(offs)]) : bind(env, 'DELETE FROM meta WHERE k=?', ['np:' + u.id])); }
+        for (let i = 0; i < st.length; i += 40) await env.DB.batch(st.slice(i, i + 40));
+        await ev(env, 'act:restore', { uid: u.id, info: { add, upd, skip } });
+        return ok({ added: add, updated: upd, skipped: skip });
       }
       /* ----- support ----- */
       case 'tickets': return ok({ tickets: await all(env, 'SELECT id,subject,status,upd FROM tickets WHERE uid=? ORDER BY upd DESC LIMIT 30', u.id) });
@@ -803,7 +922,7 @@ async function api(req, env, route, origin) {
       case 'a_stats': A(); return ok({ stats: await stats(env), top: await all(env, 'SELECT u.id, u.name, SUM(s.bytes) b, SUM(s.req) r FROM usage s JOIN proxies p ON p.id=s.pid JOIN users u ON u.id=p.uid WHERE s.day>=? GROUP BY u.id ORDER BY b DESC LIMIT 10', ago(6)), spark: await all(env, 'SELECT day, SUM(bytes) b, SUM(req) r FROM usage WHERE day>=? GROUP BY day ORDER BY day', ago(13)) });
       case 'a_users': { A(); const q = String(b.q || '').trim(); const rows = q ? await all(env, 'SELECT id,name,banned,extra,joined FROM users WHERE id=? OR name LIKE ? LIMIT 30', Number(q) || 0, '%' + q + '%') : await all(env, 'SELECT id,name,banned,extra,joined FROM users ORDER BY joined DESC LIMIT 30 OFFSET ?', (Number(b.page) || 0) * 30); return ok({ users: rows }); }
       case 'a_user': { A(); const x = await one(env, 'SELECT * FROM users WHERE id=?', Number(b.id)); if (!x) return bad('notfound', 404); const ps = await all(env, "SELECT p.id,p.name,p.fail,p.created, COALESCE((SELECT SUM(bytes) FROM usage WHERE pid=p.id AND day>=?),0) b30, COALESCE((SELECT SUM(req) FROM usage WHERE pid=p.id AND day>=?),0) r30 FROM proxies p WHERE uid=?", ago(29), ago(29), x.id); return ok({ user: { id: x.id, name: x.name, banned: x.banned, extra: x.extra, joined: x.joined}, proxies: ps }); }
-      case 'a_ban': A(); await run(env, 'UPDATE users SET banned=? WHERE id=?', b.ban ? 1 : 0, Number(b.id)); return ok();
+      case 'a_ban': A(); await run(env, 'UPDATE users SET banned=? WHERE id=?', b.ban ? 1 : 0, Number(b.id)); await ev(env, b.ban ? 'sec:ban' : 'sec:unban', { uid: Number(b.id), info: { by: u.id } }); return ok();
       case 'a_adduser': A(); if (!Number(b.id)) return bad('badid'); await addUser(env, Number(b.id)); return ok();
       case 'a_tickets': A(); return ok({ tickets: await all(env, 'SELECT t.id,t.subject,t.status,t.upd,t.uid,u.name FROM tickets t JOIN users u ON u.id=t.uid WHERE (?=\'all\' OR t.status=?) ORDER BY t.upd DESC LIMIT 40', b.f || 'open', b.f || 'open') });
       case 'a_reply': A(); if (!String(b.text || '').trim()) return bad('empty'); if (!(await adminReply(env, origin, Number(b.id), String(b.text)))) return bad('notfound', 404); return ok();
@@ -815,13 +934,64 @@ async function api(req, env, route, origin) {
       case 'a_addch': { O(); const e = await addChannel(env, b.id, b.link); return e ? bad(e) : ok(); }
       case 'a_rmch': O(); await run(env, 'DELETE FROM channels WHERE id=? COLLATE NOCASE', String(b.id)); await run(env, 'DELETE FROM meta WHERE k=?', 'cl' + String(b.id)); return ok();
       case 'a_fj': O(); await metaSet(env, 'fjoff', b.on ? '0' : '1'); await run(env, 'UPDATE users SET jchk=0'); return ok({ lock: !!b.on });
+      case 'a_activity': { A(); const d14 = Date.now() - 14 * 864e5;
+        return ok({ users: await all(env, 'SELECT CAST(joined/86400000 AS INTEGER) d, COUNT(*) n FROM users WHERE joined>=? GROUP BY d ORDER BY d', d14), proxies: await all(env, 'SELECT CAST(created/86400000 AS INTEGER) d, COUNT(*) n FROM proxies WHERE created>=? GROUP BY d ORDER BY d', d14), kinds: await all(env, "SELECT kind, COUNT(*) n FROM events WHERE ts>=? AND kind<>'err' GROUP BY kind ORDER BY n DESC", Date.now() - 7 * 864e5), errors: (await one(env, "SELECT COUNT(*) n FROM events WHERE kind='err' AND ts>=?", Date.now() - 864e5)).n, outages: (await one(env, "SELECT COUNT(*) n FROM events WHERE kind='down' AND ts>=?", Date.now() - 7 * 864e5)).n }); }
+      case 'a_errors': A(); return ok({ errors: await all(env, "SELECT id,ts,uid,info FROM events WHERE kind='err' ORDER BY id DESC LIMIT 50") });
+      case 'a_errors_clear': O(); await run(env, "DELETE FROM events WHERE kind='err'"); return ok();
+      case 'a_secev': A(); return ok({ events: await all(env, "SELECT ts,uid,pid,kind,info FROM events WHERE kind LIKE 'sec:%' ORDER BY id DESC LIMIT 60") });
+      case 'a_down': A(); return ok({ down: await all(env, 'SELECT p.id,p.name,p.uid,u.name un,p.fail,p.seen FROM proxies p JOIN users u ON u.id=p.uid WHERE p.fail>=2 ORDER BY p.seen LIMIT 50') });
       case 'a_bc': O(); if (!String(b.text || '').trim()) return bad('empty'); await metaSet(env, 'bc', JSON.stringify({ text: String(b.text), cur: 0, sent: 0 })); return ok();
     }
     return bad('route', 404);
-  } catch (e) { return J({ ok: false, error: e.message, ...(e.made ? { made: e.made } : {}) }, e.st || 400); }
+  } catch (e) {
+    const m = String(e.message || 'internal');
+    if ([1000, 6003, 6111, 9109, 10000].includes(e.code)) await ev(env, 'sec:tokbad', { uid: u.id, info: route });
+    else if (!e.st && !/^[a-z_]{2,16}$/.test(m)) await ev(env, 'err', { uid: u.id, info: `${route}: ${m}${e.code ? ' (' + e.code + ')' : ''}` });
+    return J({ ok: false, error: e.message, ...(e.made ? { made: e.made } : {}) }, e.st || 400);
+  }
 }
 
 /* ================= Cron: broadcast + health monitor ================= */
+// Turns the ascending down/up events of one proxy into outage intervals {s,e}; e=null means still down
+function outagesOf(rows, ongoing) {
+  const out = []; let open = null;
+  for (const r of rows) {
+    const i = durOf(r);
+    if (r.kind === 'down') { if (open === null) open = Number(i.since) || r.ts; }
+    else { out.push({ s: open ?? r.ts - (Number(i.dur) || 0), e: r.ts }); open = null; }
+  }
+  if (open !== null && ongoing) out.push({ s: open, e: null });
+  return out;
+}
+// Outage bookkeeping. A first failed check is only remembered; a second one in a row is a confirmed outage ("down"); recovery after that is "up".
+async function markDown(env, p, nf) {
+  if (nf === 1) { await metaSet(env, 'ff:' + p.id, String(Date.now())); return; }
+  const since = Number(await metaGet(env, 'ff:' + p.id)) || Date.now();
+  await ev(env, 'down', { uid: p.uid, pid: p.id, info: { since } });
+  if (p.notify && (await wants(env, p.uid, 'down'))) { const L = LANGS[p.lang] ? p.lang : 'en'; await say(env, p.uid, tr(L, 'nDown', p.name)); }
+}
+async function markUp(env, p) {
+  const ff = Number(await metaGet(env, 'ff:' + p.id)) || 0;
+  if (p.fail >= 2) {
+    await ev(env, 'up', { uid: p.uid, pid: p.id, info: { dur: ff ? Date.now() - ff : 0 } });
+    if (p.notify && (await wants(env, p.uid, 'down'))) { const L = LANGS[p.lang] ? p.lang : 'en'; await say(env, p.uid, tr(L, 'nUp', p.name)); }
+  }
+  if (ff) await run(env, 'DELETE FROM meta WHERE k=?', 'ff:' + p.id);
+}
+// One warning per day when the user's proxies together approach Cloudflare's free 100,000 requests/day per account
+const QUOTA_WARN = 80000;
+async function quotaCheck(env, uid, p) {
+  const r = (await one(env, 'SELECT COALESCE(SUM(req),0) r FROM usage WHERE day=? AND pid IN (SELECT id FROM proxies WHERE uid=?)', day(), uid))?.r || 0;
+  if (r < QUOTA_WARN || (await metaGet(env, 'qa:' + uid)) === day()) return;
+  await metaSet(env, 'qa:' + uid, day());
+  await ev(env, 'quota', { uid, info: { req: r } });
+  if (p.notify && (await wants(env, uid, 'quota'))) await say(env, uid, tr(LANGS[p.lang] ? p.lang : 'en', 'nQuota', r.toLocaleString('en')));
+}
+async function pruneEvents(env) {
+  if ((await metaGet(env, 'evp')) === day()) return;
+  await metaSet(env, 'evp', day());
+  await run(env, 'DELETE FROM events WHERE ts<?', Date.now() - 45 * 864e5);
+}
 async function cron(env) {
   const bc = JSON.parse((await metaGet(env, 'bc')) || 'null');
   if (bc) {
@@ -832,13 +1002,15 @@ async function cron(env) {
   }
   const cur = (await metaGet(env, 'mon')) || '';
   const ps = await all(env, 'SELECT p.id,p.name,p.url,p.secret,p.fail,p.uid,u.notify,u.lang FROM proxies p JOIN users u ON u.id=p.uid WHERE p.id>? ORDER BY p.id LIMIT 8', cur);
-  const off = await offSet(env);
+  const mm = await metaMany(env, ps.map((p) => 'off:' + p.id));
   for (const p of ps) {
-    if (off.has(p.id)) continue; // paused by the owner on purpose
+    if (mm['off:' + p.id]) continue; // paused by the owner on purpose
     const up = await fetch(p.url + '/health', { headers: { 'x-k': p.secret }, signal: AbortSignal.timeout(6000) }).then((x) => x.ok).catch(() => false);
     const nf = up ? 0 : p.fail + 1;
     if (nf !== p.fail) await run(env, 'UPDATE proxies SET fail=? WHERE id=?', nf, p.id);
-    if (p.notify && ((!up && nf === 2) || (up && p.fail >= 2))) { const L = LANGS[p.lang] ? p.lang : 'en'; await say(env, p.uid, tr(L, up ? 'nUp' : 'nDown', p.name)); }
+    if (up) { if (p.fail > 0) await markUp(env, p); } else if (nf <= 2) await markDown(env, p, nf);
   }
+  for (const uid of new Set(ps.map((p) => p.uid))) await quotaCheck(env, uid, ps.find((p) => p.uid === uid));
+  if (cur === '' || ps.length < 8) await pruneEvents(env);
   if (ps.length < 8) await run(env, "DELETE FROM meta WHERE k='mon'"); else await metaSet(env, 'mon', ps[ps.length - 1].id);
 }

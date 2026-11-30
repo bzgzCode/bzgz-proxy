@@ -1,5 +1,24 @@
 # Changelog
 
+## 7.6 (core v6.2, bundle v11 — proxies need no update)
+
+Professional panel + monitoring release. Everything runs on the Cloudflare free plan; nothing is estimated or faked (numbers come from real health checks, reports and usage rows).
+
+- **Dashboard:** overview (total / online / down / outdated), 7-day request chart, search, sort (usage, name, problems first), favorites, categories, dark / light / auto theme, lite mode for weak phones.
+- **Monitoring:** outage log (down → back online with duration), per-proxy uptime 7/30 days, 14-day bar chart, Telegram alerts when a proxy goes down / recovers, warning at 80 000 of the 100 000 daily free requests, per-type alert switches.
+- **Network tools:** stability test (12 probes → loss, average, jitter, min–max) on top of the Ping Doctor and Auto-fix from 7.5.
+- **Security centre:** counts of outdated proxies, shares without password, Iran-only filters, security events; Cloudflare token check (active, expiry, can read / edit Workers, workers.dev subdomain) that changes and stores nothing; security event log (lock, rotate, bad token, ban).
+- **Backup / restore:** JSON export (links only if you tick the box), restore re-attaches your own proxies, ignores foreign or invalid entries, safe to run twice.
+- **Activity log** per user; **admin:** activity report, error list (tokens/ids scrubbed, owner can clear), down proxies, security events.
+- D1: events table + indexes, batched meta lookups (fewer queries), events older than 45 days pruned daily.
+- Docs: `docs/API.md`, `docs/DEVELOPMENT.md`.
+
+## 7.5 (core v6.2, bundle v11)
+
+- **Smarter Ping Doctor.** The ping test now splits the delay into *you → Cloudflare* and *Cloudflare → Telegram* (plus the Cloudflare data centre that answered) and says which part is the problem. It uses a new owner-only probe on the proxy (`/_t/<secret>`) that times the worker's connection to Telegram.
+- **Auto-fix ping.** One button redeploys your proxy to 5 locations in turn (Smart, Automatic, Netherlands, Germany, UAE), measures the real delay to Telegram for each and keeps the fastest. Link and settings stay the same; takes about a minute. It needs your Cloudflare token for that run only — the token is never stored, so a fully unattended schedule is not possible by design.
+- Update each proxy once from the panel to get the new core.
+
 ## 7.4 (core v6.1, bundle v10)
 
 - **Fewer round trips when Telegram connects** (the number Telegram shows as "ping" is the whole connection set-up, roughly 8 round trips):

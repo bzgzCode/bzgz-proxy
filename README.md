@@ -29,7 +29,10 @@ You can run your own copy of the bot (see [Quick start](#quick-start)) or use th
 | 🌍 | **13 server locations** | Smart, Automatic, 🇳🇱 🇩🇪 🇬🇧 🇫🇷 🇸🇪 🇦🇪 🇧🇭 🇮🇳 🇸🇬 🇯🇵 🇺🇸 — pick a fixed one or let it choose. |
 | 🤝 | **Share by name** | A friend types a name (+ optional password) in the bot and uses your proxy without a token. 5 wrong tries → 15 min lock. |
 | 📊 | **Usage page** | Per-proxy usage on its own link, plus charts in the Mini App. |
-| ⚡ | **Ping test + Ping Doctor** | Measures delay from your phone and, when it is high, lists ordered things to try. |
+| ⚡ | **Ping Doctor + Auto-fix** | Splits the delay into *you → Cloudflare* and *Cloudflare → Telegram*, says which part hurts, and can test 5 locations and keep the fastest in one tap (needs your token for that run; never stored). |
+| 📈 | **Monitoring** | Outage history, 7/30-day uptime, down/recovery and quota alerts (switchable), stability test. |
+| 🛡️ | **Security centre** | Token permission check, security log, backup/restore, activity log. |
+| 🎨 | **Dashboard** | Search, favorites, categories, dark/light theme, lite mode. |
 | 🆘 | **Emergency kit** | All your proxy links in one message to keep in Saved Messages. |
 | 🇮🇷 | **Country allow-list** | Optional “only Iran” (or any country list) per proxy. |
 | 🔄 | **Opt-in updates** | Updating is manual; your link and settings stay the same. |
@@ -59,7 +62,7 @@ The number Telegram shows as “ping” is the time to **set up a brand-new conn
 
 | What helps | How |
 |---|---|
-| **Core v6.1** | Dials Telegram ahead of time; answers the session HELLO locally; keeps two ready WebSocket lanes (opt out with `FASTBRIDGE=0` / `FASTDIAL=0`). |
+| **Core v6.2** | Dials Telegram ahead of time; answers the session HELLO locally; keeps two ready WebSocket lanes (opt out with `FASTBRIDGE=0` / `FASTDIAL=0`). |
 | **Location** | Try Smart, 🇳🇱, 🇩🇪 and compare with the in-panel ping test. |
 | **Several proxies + “Auto-switch proxies”** | Telegram picks the fastest one for you. |
 | **Fresh route** | Toggle airplane mode for 5 s, or switch Wi-Fi ↔ mobile data. |

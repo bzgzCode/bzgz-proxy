@@ -14,7 +14,7 @@
 //  - dial to Telegram retries; lane back-pressure cap; per-IP and global lane caps; optional GEO allow-list
 //  - AES-CTR counter maths without BigInt; stream position is advanced synchronously (no ordering races)
 //  - frame reader tolerates frames split across WebSocket messages
-const VERSION = '6.1';
+const VERSION = '6.2';
 const enc = new TextEncoder();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -447,6 +447,13 @@ async function route(req, env, ctx) {
     return new Response(JSON.stringify({ ok: true, v: VERSION }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
   }
   if (!cfg || !geoOk(req, env)) return decoy(host, p === '/' ? '/' : '/404');
+  if (p.startsWith('/_t/')) { // ping probe for the panel's Ping Doctor: how long the worker needs to reach Telegram (owner secret in the path)
+    const key = String(env.SECRET || '');
+    if (!key || !same(p.slice(4), key)) return decoy(host, '/404');
+    const t0 = Date.now(); let ms = -1;
+    try { const ws = await dial(2, false); ms = Date.now() - t0; try { ws.close(1000); } catch {} } catch {}
+    return new Response(JSON.stringify({ ok: ms >= 0, ms, v: VERSION, c: String((req.cf && req.cf.colo) || '') }), { headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store' } });
+  }
   if (p === '/' && req.method === 'GET' && url.searchParams.has('bridge')) {
     const q = [...url.searchParams];
     if (q.length === 1 && q[0][0] === 'bridge' && same(q[0][1], await bridgeCap(cfg, host))) return bridge(cfg, url.host, env);
