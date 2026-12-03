@@ -4,7 +4,8 @@
 import PROXY_CODE from './core.html';
 import APP_HTML from './app.html';
 
-const BUNDLE = 'v11'; // bumped whenever the proxy code changes; users update their proxies themselves, nothing is ever pushed automatically
+const VERSION = '7.9.0';
+const BUNDLE = 'v13'; // bumped whenever the proxy code changes; users update their proxies themselves, nothing is ever pushed automatically
 // Wrapper placed in front of the unmodified proxy core: serves the private usage page at /_u/<secret>, everything else goes to the core.
 const WRAP = `import core from './core.js';
 const E = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -69,7 +70,7 @@ async function metaMany(env, keys) {
   return out;
 }
 const pmOf = (v) => { try { const o = JSON.parse(v || '{}'); return { fav: !!o.f, tag: o.t || '' }; } catch { return { fav: false, tag: '' }; } };
-const PFX = ['off:', 'pl:', 'ver:', 'geo:', 'pm:'];
+const PFX = ['off:', 'pl:', 'ver:', 'geo:', 'pm:', 'ps:'];
 const metaOfProxies = async (env, ids) => metaMany(env, ids.flatMap((id) => PFX.map((p) => p + id)));
 // Event log (outages, security, activity, errors). Best effort: logging must never break the request that caused it.
 // Nothing secret goes in: tokens, account ids and bot tokens are scrubbed before saving.
@@ -131,6 +132,13 @@ async function handle(req, env, ctx) {
         if ((await metaGet(env, 'whsec')) === '1' && !eq(req.headers.get('x-telegram-bot-api-secret-token'), await hookTok(env))) return new Response('no', { status: 403 });
         const up = await req.json(); ctx.waitUntil(onUpdate(env, u.origin, up).catch((e) => console.error('update failed', e && e.message))); return new Response('ok');
       }
+      const um = p.match(/^\/ub\/(\d{5,12})\/([a-f0-9]{24})$/);
+      if (um && req.method === 'POST') { // personal bots: Telegram sends the per-bot secret in a header, so a leaked URL alone is useless
+        const r = await ubGet(env, um[1]);
+        if (!r || !eq(um[2], r.w) || !eq(req.headers.get('x-telegram-bot-api-secret-token'), r.x)) return new Response('no', { status: 403 });
+        const up = await req.json().catch(() => null); if (up) ctx.waitUntil(ubUpdate(env, um[1], up).catch((e) => console.error('ub failed', e && e.message)));
+        return new Response('ok');
+      }
       if (eq(p, '/setup/' + env.WH_SECRET)) return J(await setup(env, u.origin));
       if (p === '/r' && req.method === 'POST') return await report(env, req);
       if (p === '/u' && req.method === 'POST') return await usagePage(env, req);
@@ -138,6 +146,129 @@ async function handle(req, env, ctx) {
       if (p === '/') return new Response('Bzgz Proxy', { headers: { 'content-type': 'text/plain' } });
     } catch (e) { return J({ ok: false, error: e.message || 'internal' }, 500); }
     return new Response('Not found', { status: 404 });
+}
+
+/* ================= per-proxy limits + personal bots (7.9) ================= */
+// Per-proxy settings live in meta 'ps:<pid>' as {dv: max devices, cap: MB per day, exp: expiry ms, note}. 0 / empty = unlimited.
+const psOf = (v) => { try { const o = JSON.parse(v || '{}'); return { dv: Math.max(0, Math.min(500, o.dv | 0)), cap: Math.max(0, Math.min(1e6, o.cap | 0)), exp: Math.max(0, Number(o.exp) || 0), note: String(o.note || '').slice(0, 40) }; } catch { return { dv: 0, cap: 0, exp: 0, note: '' }; } };
+const psClean = (b, old) => {
+  const n = (v, hi) => Math.max(0, Math.min(hi, Math.floor(Number(v) || 0)));
+  const o = { ...old };
+  if (b.dv !== undefined) o.dv = n(b.dv, 500);
+  if (b.cap !== undefined) o.cap = n(b.cap, 1e6);
+  if (b.exp !== undefined) { o.exp = n(b.exp, Date.now() + 5 * 365 * 864e5); if (o.exp && o.exp < Date.now()) o.exp = 0; }
+  if (b.note !== undefined) o.note = String(b.note).replace(/[<>|]/g, '').trim().slice(0, 40);
+  return o;
+};
+const psSave = (env, pid, o) => (o.dv || o.cap || o.exp || o.note ? metaSet(env, 'ps:' + pid, JSON.stringify(o)) : run(env, 'DELETE FROM meta WHERE k=?', 'ps:' + pid));
+// the answer to a proxy's usage report: what the core must enforce right now
+async function limitsFor(env, p, today) {
+  const s = psOf(await metaGet(env, 'ps:' + p.id));
+  let x = 0, u = 0, why = '';
+  if (s.exp && Date.now() >= s.exp) { x = 1; u = 3600; why = 'exp'; }
+  else if (s.cap && today >= s.cap * 1048576) { x = 1; u = 600; why = 'cap'; }
+  return { x, u, dv: s.dv, ip: 0, why };
+}
+
+const UBT = {
+  en: { pw: '🔐 <b>Personal bot</b>\n\nSend the password to continue.\n🔒 I delete your message right away.', lock: '⛔ Too many wrong tries. Locked for 15 minutes.', bad: (n) => `❌ Wrong password. ${n} attempt(s) left.`, hi: '✅ Signed in for 12 hours.', menu: (n) => `🪟 <b>Your proxies</b> (${n})\n\nTap one to manage it.`, none: 'You have no proxies yet. Create one in the main bot.', det: (p) => `🔹 <b>${p.name}</b>${p.off ? ' — ⏸ paused' : ''}\n\n📊 Today: <b>${p.today}</b>\n📈 7 days: <b>${p.week}</b>\n👥 Devices: <b>${p.dv || '∞'}</b>\n📦 Daily cap: <b>${p.cap ? p.cap + ' MB' : '∞'}</b>${p.exp ? `\n⏳ Expires: <b>${p.exp}</b>` : ''}\n\nLimits take effect within about 5 minutes.`, add: '➕ Add to Telegram', dv: '👥 Devices', cap: '📦 Daily cap', back: '🔙 Back', out: '🚪 Sign out', bye: '👋 Signed out.', saved: '✔ Saved', limit: (n, w) => `⛔ <b>${n}</b> is ${w === 'exp' ? 'expired' : 'over its daily cap'} and is paused by its limit.`, gone: '⚠️ Not found.', alert: '🚨 Someone entered a wrong password 5 times in your personal bot. It is locked for 15 minutes. Change the password in the panel if it was not you.' },
+  fa: { pw: '🔐 <b>بات شخصی</b>\n\nبرای ادامه رمز را بفرستید.\n🔒 پیام شما فوراً پاک می‌شود.', lock: '⛔ تلاش اشتباه زیاد بود. ۱۵ دقیقه قفل است.', bad: (n) => `❌ رمز اشتباه است. ${n} تلاش مانده.`, hi: '✅ برای ۱۲ ساعت وارد شدید.', menu: (n) => `🪟 <b>پروکسی‌های شما</b> (${n})\n\nیکی را بزنید تا مدیریت کنید.`, none: 'هنوز پروکسی ندارید. در بات اصلی بسازید.', det: (p) => `🔹 <b>${p.name}</b>${p.off ? ' — ⏸ متوقف' : ''}\n\n📊 امروز: <b>${p.today}</b>\n📈 ۷ روز: <b>${p.week}</b>\n👥 دستگاه: <b>${p.dv || '∞'}</b>\n📦 سقف روزانه: <b>${p.cap ? p.cap + ' MB' : '∞'}</b>${p.exp ? `\n⏳ انقضا: <b>${p.exp}</b>` : ''}\n\nمحدودیت‌ها حدود ۵ دقیقه بعد اعمال می‌شوند.`, add: '➕ افزودن به تلگرام', dv: '👥 دستگاه', cap: '📦 سقف روزانه', back: '🔙 برگشت', out: '🚪 خروج', bye: '👋 خارج شدید.', saved: '✔ ذخیره شد', limit: (n, w) => `⛔ پروکسی <b>${n}</b> ${w === 'exp' ? 'منقضی شده' : 'به سقف روزانه رسیده'} و با محدودیت متوقف شد.`, gone: '⚠️ پیدا نشد.', alert: '🚨 در بات شخصی شما ۵ بار رمز اشتباه وارد شد و ۱۵ دقیقه قفل شد. اگر خودتان نبودید رمز را در پنل عوض کنید.' },
+  ru: { pw: '🔐 <b>Личный бот</b>\n\nОтправьте пароль, чтобы продолжить.\n🔒 Сообщение сразу удаляется.', lock: '⛔ Слишком много ошибок. Блокировка на 15 минут.', bad: (n) => `❌ Неверный пароль. Осталось попыток: ${n}.`, hi: '✅ Вход выполнен на 12 часов.', menu: (n) => `🪟 <b>Ваши прокси</b> (${n})\n\nВыберите прокси для управления.`, none: 'Прокси пока нет. Создайте его в основном боте.', det: (p) => `🔹 <b>${p.name}</b>${p.off ? ' — ⏸ пауза' : ''}\n\n📊 Сегодня: <b>${p.today}</b>\n📈 7 дней: <b>${p.week}</b>\n👥 Устройства: <b>${p.dv || '∞'}</b>\n📦 Лимит в день: <b>${p.cap ? p.cap + ' MB' : '∞'}</b>${p.exp ? `\n⏳ Срок: <b>${p.exp}</b>` : ''}\n\nЛимиты применяются примерно через 5 минут.`, add: '➕ Добавить в Telegram', dv: '👥 Устройства', cap: '📦 Лимит в день', back: '🔙 Назад', out: '🚪 Выйти', bye: '👋 Вы вышли.', saved: '✔ Сохранено', limit: (n, w) => `⛔ <b>${n}</b>: ${w === 'exp' ? 'срок истёк' : 'дневной лимит исчерпан'}, прокси приостановлен лимитом.`, gone: '⚠️ Не найдено.', alert: '🚨 В вашем личном боте 5 раз ввели неверный пароль. Блокировка на 15 минут. Если это были не вы, смените пароль в панели.' },
+};
+const ut = (L, k, ...a) => { const v = (UBT[L] && UBT[L][k]) ?? UBT.en[k]; return typeof v === 'function' ? v(...a) : v; };
+
+const utg = (tok, method, body) => fetch(`https://api.telegram.org/bot${tok}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json()).catch(() => ({}));
+const UB_RE = /^(\d{5,12}):[A-Za-z0-9_-]{30,}$/;
+const ubKey = async (env) => crypto.subtle.importKey('raw', await crypto.subtle.digest('SHA-256', new TextEncoder().encode('bzgz-ub-key:' + env.WH_SECRET)), 'AES-GCM', false, ['encrypt', 'decrypt']);
+const b64 = (u) => btoa(String.fromCharCode(...u)), unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+// bot tokens are stored AES-GCM encrypted (key derived from WH_SECRET); the password is stored only as a salted PBKDF2 hash
+async function ubSeal(env, text) { const iv = crypto.getRandomValues(new Uint8Array(12)); return b64(iv) + '.' + b64(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await ubKey(env), new TextEncoder().encode(text)))); }
+async function ubOpen(env, s) { const [i, c] = String(s).split('.'); return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(i) }, await ubKey(env), unb64(c))); }
+const ubGet = async (env, id) => { try { return JSON.parse((await metaGet(env, 'ub:' + id)) || 'null'); } catch { return null; } };
+const ubPut = (env, id, r) => metaSet(env, 'ub:' + id, JSON.stringify(r));
+const ubOf = async (env, uid) => { const id = await metaGet(env, 'ubu:' + uid); return id ? { id, r: await ubGet(env, id) } : null; };
+async function ubRemove(env, uid) {
+  const x = await ubOf(env, uid);
+  if (x && x.r) { try { await utg(await ubOpen(env, x.r.t), 'deleteWebhook', {}); } catch {} }
+  await env.DB.batch([bind(env, 'DELETE FROM meta WHERE k=?', ['ubu:' + uid]), ...(x ? [bind(env, 'DELETE FROM meta WHERE k=?', ['ub:' + x.id])] : [])]);
+}
+async function ubAdd(env, origin, uid, token, password) {
+  token = String(token || '').trim(); password = String(password || '');
+  const m = token.match(UB_RE);
+  if (!m || token === env.BOT_TOKEN) return 'token';
+  if (password.length < 8 || password.length > 64) return 'pw';
+  const id = m[1], ex = await ubGet(env, id);
+  if (ex && ex.u !== uid) return 'taken';
+  const me = await utg(token, 'getMe', {});
+  if (!me.ok || !me.result || !me.result.is_bot || String(me.result.id) !== id) return 'token';
+  const cur = await ubOf(env, uid);
+  if (cur && cur.id !== id) await ubRemove(env, uid);
+  const w = hx(12), x = hx(16), salt = hx(16);
+  const hk = await utg(token, 'setWebhook', { url: `${origin}/ub/${id}/${w}`, secret_token: x, allowed_updates: ['message', 'callback_query'], drop_pending_updates: true });
+  if (!hk.ok) return 'hook';
+  await utg(token, 'setMyCommands', { commands: [{ command: 'start', description: 'Menu' }, { command: 'logout', description: 'Sign out' }] });
+  await ubPut(env, id, { u: uid, t: await ubSeal(env, token), s: salt, h: await pbk(password, salt), w, x, f: 0, l: 0, ss: {}, n: String(me.result.username || ''), c: Date.now() });
+  await metaSet(env, 'ubu:' + uid, id);
+  return null;
+}
+const ubKb = (rows) => ({ inline_keyboard: rows });
+async function ubList(env, tok, chat, L, r) {
+  const ps = await myProxies(env, r.u), mm = await metaMany(env, ps.map((p) => 'off:' + p.id));
+  const rows = ps.map((p) => [{ text: (mm['off:' + p.id] ? '⏸ ' : '🟢 ') + p.name, callback_data: 'p:' + p.id }]);
+  rows.push([{ text: ut(L, 'out'), callback_data: 'x' }]);
+  return { text: ps.length ? ut(L, 'menu', ps.length) : ut(L, 'none'), kb: ubKb(rows) };
+}
+async function ubDetail(env, L, r, pid) {
+  const p = await one(env, 'SELECT * FROM proxies WHERE id=? AND uid=?', pid, r.u);
+  if (!p) return null;
+  const s = psOf(await metaGet(env, 'ps:' + p.id)), us = await usageOf(env, p.id), off = !!(await metaGet(env, 'off:' + p.id));
+  const dvs = [1, 2, 3, 5, 0], caps = [500, 1024, 5120, 20480, 0];
+  const mk = (arr, cur, pre, lab) => arr.map((n) => ({ text: (n === cur ? '✅ ' : '') + lab(n), callback_data: `${pre}:${p.id}:${n}` }));
+  return {
+    text: ut(L, 'det', { name: esc(p.name), off, today: fmtB(us.tb), week: fmtB(us.wb), dv: s.dv, cap: s.cap, exp: s.exp ? fmtDate(s.exp) : '' }),
+    kb: ubKb([[{ text: ut(L, 'add'), url: p.enter }], [{ text: ut(L, 'dv'), callback_data: 'n' }], mk(dvs, s.dv, 'd', (n) => (n ? String(n) : '∞')), [{ text: ut(L, 'cap'), callback_data: 'n' }], mk(caps, s.cap, 'c', (n) => (n ? (n >= 1024 ? n / 1024 + 'GB' : n + 'MB') : '∞')), [{ text: ut(L, 'back'), callback_data: 'l' }]]),
+  };
+}
+async function ubUpdate(env, id, up) {
+  const r = await ubGet(env, id); if (!r) return;
+  let tok; try { tok = await ubOpen(env, r.t); } catch { return; }
+  const msg = up.message, q = up.callback_query, ch = (msg && msg.chat) || (q && q.message && q.message.chat);
+  if (!ch || ch.type !== 'private') return;
+  const chat = ch.id, urow = await one(env, 'SELECT lang, banned FROM users WHERE id=?', r.u);
+  if (!urow || urow.banned) return;
+  const L = LANGS[urow.lang] ? urow.lang : 'en', now = Date.now(), S = (text, kb) => utg(tok, 'sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: kb });
+  const authed = (r.ss[chat] || 0) > now;
+  if (!authed) {
+    if (q) { await utg(tok, 'answerCallbackQuery', { callback_query_id: q.id }); return void (await S(ut(L, 'pw'))); }
+    const t = String((msg && msg.text) || '');
+    if (!t || t.startsWith('/')) return void (await S(r.l > now ? ut(L, 'lock') : ut(L, 'pw')));
+    await utg(tok, 'deleteMessage', { chat_id: chat, message_id: msg.message_id });
+    if (r.l > now) return void (await S(ut(L, 'lock')));
+    if (eq(await pbk(t.trim(), r.s), r.h)) {
+      r.f = 0; r.ss[chat] = now + 12 * 3600e3;
+      const k = Object.keys(r.ss).sort((a, b) => r.ss[b] - r.ss[a]); for (const c of k.slice(3)) delete r.ss[c];
+      await ubPut(env, id, r); await ev(env, 'act:ubot_login', { uid: r.u });
+      await S(ut(L, 'hi')); const v = await ubList(env, tok, chat, L, r); return void (await S(v.text, v.kb));
+    }
+    r.f = (r.f || 0) + 1;
+    if (r.f >= 5) { r.f = 0; r.l = now + 15 * 60e3; await ev(env, 'sec:lock', { uid: r.u, info: 'personal bot' }); if (await wants(env, r.u, 'sec')) await say(env, r.u, ut(L, 'alert')); await ubPut(env, id, r); return void (await S(ut(L, 'lock'))); }
+    await ubPut(env, id, r); return void (await S(ut(L, 'bad', 5 - r.f)));
+  }
+  if (q) {
+    const [a, pid, val] = String(q.data || '').split(':'), ans = (text) => utg(tok, 'answerCallbackQuery', { callback_query_id: q.id, text });
+    const E = (v) => utg(tok, 'editMessageText', { chat_id: chat, message_id: q.message.message_id, text: v.text, parse_mode: 'HTML', disable_web_page_preview: true, reply_markup: v.kb });
+    if (a === 'x') { delete r.ss[chat]; await ubPut(env, id, r); await ans(); return void (await utg(tok, 'editMessageText', { chat_id: chat, message_id: q.message.message_id, text: ut(L, 'bye') })); }
+    if (a === 'l') { await ans(); return void (await E(await ubList(env, tok, chat, L, r))); }
+    if (a === 'p' || a === 'd' || a === 'c') {
+      if (a !== 'p') { const px = await one(env, 'SELECT id FROM proxies WHERE id=? AND uid=?', pid, r.u); if (!px) { await ans(ut(L, 'gone')); return; } await psSave(env, pid, psClean(a === 'd' ? { dv: val } : { cap: val }, psOf(await metaGet(env, 'ps:' + pid)))); await ev(env, 'act:pset', { uid: r.u, pid, info: { via: 'bot' } }); }
+      const v = await ubDetail(env, L, r, pid); if (!v) { await ans(ut(L, 'gone')); return; }
+      await ans(a === 'p' ? '' : ut(L, 'saved')); return void (await E(v));
+    }
+    return void (await ans());
+  }
+  const t = String((msg && msg.text) || '');
+  if (t.startsWith('/logout')) { delete r.ss[chat]; await ubPut(env, id, r); return void (await S(ut(L, 'bye'))); }
+  const v = await ubList(env, tok, chat, L, r); await S(v.text, v.kb);
 }
 
 /* ================= usage reports from proxies ================= */
@@ -151,7 +282,12 @@ async function report(env, req) {
     bind(env, 'UPDATE proxies SET seen=?, fail=0 WHERE id=?', [Date.now(), p.id]),
   ]);
   if (p.fail > 0) await markUp(env, p); // a report proves the proxy is alive before the next health check notices
-  return new Response('ok');
+  const td = await one(env, 'SELECT bytes FROM usage WHERE pid=? AND day=?', p.id, day()), lim = await limitsFor(env, p, td ? td.bytes : 0);
+  if (lim.x && (await metaGet(env, 'lx:' + p.id)) !== day() + lim.why) { // tell the owner once per day and reason
+    await metaSet(env, 'lx:' + p.id, day() + lim.why); await ev(env, 'act:limit', { uid: p.uid, pid: p.id, info: { why: lim.why } });
+    if (p.notify) { const L = LANGS[p.lang] ? p.lang : 'en'; await say(env, p.uid, ut(L, 'limit', esc(p.name), lim.why)); }
+  }
+  return J({ x: lim.x, u: lim.u, dv: lim.dv, ip: lim.ip });
 }
 
 // Data for the private usage page that every proxy serves at /_u/<its secret> (authenticated with that same secret)
@@ -514,6 +650,7 @@ async function doBotCreate(env, origin, L, u, chat, m, text) {
   await tg(env, 'deleteMessage', { chat_id: chat, message_id: m.message_id }); // remove the token from the chat right away
   if (token.length < 20) return await say(env, chat, tr(L, 'badCred'), cancelKb(L));
   if (await guard(env, u.id)) return await say(env, chat, tr(L, 'wait'));
+  const mt = await metaGet(env, 'maint'); if (mt && (await role(env, u.id)) === 'user') return await say(env, chat, '🛠️ ' + (mt === '1' ? 'Maintenance — please try again later.' : esc(mt)));
   const names = u.state.slice(5).split('|');
   await say(env, chat, tr(L, 'building', names.length));
   try {
@@ -655,7 +792,7 @@ async function onCallback(env, origin, q, u, L) {
   else if (p && act === 'ss') { await run(env, 'UPDATE users SET state=? WHERE id=?', 'shs:' + p.id, u.id); text = tr(L, 'shAsk'); kb = cancelKb(L); }
   else if (p && act === 'sx') { await run(env, 'DELETE FROM shares WHERE pid=?', p.id); toast = tr(L, 'shGone'); text = await shareText(env, L, p); kb = shareKb(L, p, false); }
   else if (p && act === 'dl') { text = tr(L, 'rmAsk', p.name); kb = { inline_keyboard: [[{ text: tr(L, 'bYes'), callback_data: 'dy:' + p.id }, { text: tr(L, 'bNo'), callback_data: 'px:' + p.id }]] }; }
-  else if (p && act === 'dy') { await env.DB.batch([bind(env, 'DELETE FROM proxies WHERE id=?', [p.id]), bind(env, 'DELETE FROM usage WHERE pid=?', [p.id]), bind(env, 'DELETE FROM shares WHERE pid=?', [p.id]), bind(env, 'DELETE FROM meta WHERE k IN (?,?,?,?)', ['off:' + p.id, 'pl:' + p.id, 'ver:' + p.id, 'geo:' + p.id])]); const v = await listView(env, L, u); text = tr(L, 'rmDone') + '\n\n' + v.text; kb = v.kb; }
+  else if (p && act === 'dy') { await env.DB.batch([bind(env, 'DELETE FROM proxies WHERE id=?', [p.id]), bind(env, 'DELETE FROM usage WHERE pid=?', [p.id]), bind(env, 'DELETE FROM shares WHERE pid=?', [p.id]), bind(env, 'DELETE FROM meta WHERE k IN (?,?,?,?,?,?)', ['off:' + p.id, 'pl:' + p.id, 'ver:' + p.id, 'geo:' + p.id, 'ps:' + p.id, 'lx:' + p.id])]); const v = await listView(env, L, u); text = tr(L, 'rmDone') + '\n\n' + v.text; kb = v.kb; }
   await tg(env, 'answerCallbackQuery', { callback_query_id: q.id, text: toast });
   await edit(env, q, text, kb);
 }
@@ -755,16 +892,17 @@ async function api(req, env, route, origin) {
   const joinErr = async (miss) => { await joinPing(env, origin, u, miss); return J({ ok: false, error: 'join', broken: miss.some((c) => c.broken) }, 403); };
   // Forced join is enforced on every API route except identity/settings/recheck, so the panel cannot bypass it.
   if (!isA && !['me', 'settings', 'chk'].includes(route)) { const miss = await missing(env, u); if (miss.length) return await joinErr(miss); }
+  if (!isA && ['create', 'update'].includes(route) && (await metaGet(env, 'maint'))) return bad('maint', 503); // maintenance mode: no new deployments by users
   const A = (o) => { if (!isA) throw Object.assign(new Error('forbidden'), { st: 403 }); return o; };
   const O = () => { if (r !== 'owner') throw Object.assign(new Error('forbidden'), { st: 403 }); };
   try {
     switch (route) {
-      case 'me': { const miss = await missing(env, u); if (miss.length) await joinPing(env, origin, u, miss); return ok({ user: { id: u.id, name: u.name, joined: u.joined, notify: !!u.notify, lang: LANGS[u.lang] ? u.lang : 'en', role: r }, join: miss.length > 0, broken: miss.some((c) => c.broken) }); }
+      case 'me': { const miss = await missing(env, u); if (miss.length) await joinPing(env, origin, u, miss); const nm = Object.fromEntries((await all(env, "SELECT k,v FROM meta WHERE k IN ('ann','maint')")).map((x) => [x.k, x.v])); let ann = ''; try { ann = JSON.parse(nm.ann || 'null')?.t || ''; } catch {} return ok({ ann, maint: nm.maint ? (nm.maint === '1' ? '' : nm.maint) : null, user: { id: u.id, name: u.name, joined: u.joined, notify: !!u.notify, lang: LANGS[u.lang] ? u.lang : 'en', role: r }, join: miss.length > 0, broken: miss.some((c) => c.broken) }); }
       case 'chk': { await run(env, 'UPDATE users SET jchk=0 WHERE id=?', u.id); const miss = await missing(env, { ...u, jchk: 0 }); if (miss.length) await joinPing(env, origin, u, miss); return ok({ join: miss.length > 0, broken: miss.some((c) => c.broken), joined: !miss.length && !!miss.verified }); }
       case 'proxies': {
         const ps = await myProxies(env, u.id), mm = await metaOfProxies(env, ps.map((p) => p.id)), shm = Object.fromEntries((await all(env, 'SELECT pid, alias, hash<>\'\' pw, uses FROM shares WHERE uid=?', u.id)).map((r) => [r.pid, { alias: r.alias, pw: !!r.pw, uses: r.uses }]));
         const us = await all(env, 'SELECT pid, day, req, bytes FROM usage WHERE day>=? AND pid IN (SELECT id FROM proxies WHERE uid=?)', ago(6), u.id);
-        return ok({ bundle: BUNDLE, proxies: ps.map((p) => { const x = us.filter((s) => s.pid === p.id); const t = x.find((s) => s.day === day()); return { ...p, off: !!mm['off:' + p.id], ver: mm['ver:' + p.id] || 'v4', geo: mm['geo:' + p.id] ?? null, share: shm[p.id] || null, loc: mm['pl:' + p.id] || 'auto', ...pmOf(mm['pm:' + p.id]), today: { req: t?.req || 0, bytes: t?.bytes || 0 }, week: x.reduce((a, s) => a + s.bytes, 0), spark: Array.from({ length: 7 }, (_, i) => x.find((s) => s.day === ago(6 - i))?.bytes || 0) }; }) });
+        return ok({ bundle: BUNDLE, proxies: ps.map((p) => { const x = us.filter((s) => s.pid === p.id); const t = x.find((s) => s.day === day()); return { ...p, off: !!mm['off:' + p.id], ver: mm['ver:' + p.id] || 'v4', geo: mm['geo:' + p.id] ?? null, share: shm[p.id] || null, loc: mm['pl:' + p.id] || 'auto', ...pmOf(mm['pm:' + p.id]), set: psOf(mm['ps:' + p.id]), today: { req: t?.req || 0, bytes: t?.bytes || 0 }, week: x.reduce((a, s) => a + s.bytes, 0), spark: Array.from({ length: 7 }, (_, i) => x.find((s) => s.day === ago(6 - i))?.bytes || 0) }; }) });
       }
       case 'settings': if (b.notify !== undefined) await run(env, 'UPDATE users SET notify=? WHERE id=?', b.notify ? 1 : 0, u.id); if (LANGS[b.lang]) await run(env, 'UPDATE users SET lang=? WHERE id=?', b.lang, u.id); return ok();
       case 'create': {
@@ -783,7 +921,7 @@ async function api(req, env, route, origin) {
         const p = await one(env, 'SELECT * FROM proxies WHERE id=? AND uid=?', b.id, u.id);
         if (!p) return bad('notfound', 404);
         if (b.token) { const token = fixTok(b.token); if (token.length < 20) return bad('creds'); const acc = await resolveAccount(token, String(b.account || '').trim()); await cf(token, 'DELETE', `/accounts/${acc}/workers/scripts/${p.id}?force=true`).catch((e) => { if (e.code !== 10007) throw e; }); } // 10007 = already gone
-        await env.DB.batch([bind(env, 'DELETE FROM proxies WHERE id=?', [p.id]), bind(env, 'DELETE FROM usage WHERE pid=?', [p.id]), bind(env, 'DELETE FROM shares WHERE pid=?', [p.id]), bind(env, 'DELETE FROM meta WHERE k IN (?,?,?,?,?,?)', ['off:' + p.id, 'pl:' + p.id, 'ver:' + p.id, 'geo:' + p.id, 'pm:' + p.id, 'ff:' + p.id]), bind(env, 'DELETE FROM events WHERE pid=?', [p.id])]);
+        await env.DB.batch([bind(env, 'DELETE FROM proxies WHERE id=?', [p.id]), bind(env, 'DELETE FROM usage WHERE pid=?', [p.id]), bind(env, 'DELETE FROM shares WHERE pid=?', [p.id]), bind(env, 'DELETE FROM meta WHERE k IN (?,?,?,?,?,?,?,?)', ['off:' + p.id, 'pl:' + p.id, 'ver:' + p.id, 'geo:' + p.id, 'pm:' + p.id, 'ff:' + p.id, 'ps:' + p.id, 'lx:' + p.id]), bind(env, 'DELETE FROM events WHERE pid=?', [p.id])]);
         await ev(env, 'act:delete', { uid: u.id, info: { name: p.name } });
         return ok();
       }
@@ -824,6 +962,17 @@ async function api(req, env, route, origin) {
         return ok({ off: !on });
       }
       /* ----- organisation, history, tools ----- */
+      case 'pset': { // custom limits for one proxy: devices, daily MB cap, expiry date, note
+        const p = await one(env, 'SELECT id FROM proxies WHERE id=? AND uid=?', b.id, u.id);
+        if (!p) return bad('notfound', 404);
+        const o = psClean(b, psOf(await metaGet(env, 'ps:' + p.id))); await psSave(env, p.id, o); await run(env, 'DELETE FROM meta WHERE k=?', 'lx:' + p.id);
+        await ev(env, 'act:pset', { uid: u.id, pid: p.id, info: { dv: o.dv, cap: o.cap, exp: !!o.exp } });
+        return ok({ set: o });
+      }
+      case 'ubot_info': { const x = await ubOf(env, u.id); return ok({ on: !!(x && x.r), name: x && x.r ? x.r.n : '', since: x && x.r ? x.r.c : 0, sessions: x && x.r ? Object.values(x.r.ss).filter((t) => t > Date.now()).length : 0 }); }
+      case 'ubot_add': { if (await guard(env, u.id)) return bad('slow', 429); const e = await ubAdd(env, origin, u.id, b.token, b.password); if (e) return bad('ub_' + e); await ev(env, 'act:ubot', { uid: u.id, info: 'add' }); return ok(); }
+      case 'ubot_del': { await ubRemove(env, u.id); await ev(env, 'act:ubot', { uid: u.id, info: 'del' }); return ok(); }
+      case 'ubot_kick': { const x = await ubOf(env, u.id); if (!x || !x.r) return bad('notfound', 404); x.r.ss = {}; if (b.password !== undefined) { const pw = String(b.password); if (pw.length < 8 || pw.length > 64) return bad('ub_pw'); x.r.s = hx(16); x.r.h = await pbk(pw, x.r.s); x.r.f = 0; x.r.l = 0; } await ubPut(env, x.id, x.r); return ok(); }
       case 'pmeta': { // favourite flag and a short category label for one of your proxies
         const p = await one(env, 'SELECT id FROM proxies WHERE id=? AND uid=?', b.id, u.id);
         if (!p) return bad('notfound', 404);
@@ -940,6 +1089,37 @@ async function api(req, env, route, origin) {
       case 'a_errors_clear': O(); await run(env, "DELETE FROM events WHERE kind='err'"); return ok();
       case 'a_secev': A(); return ok({ events: await all(env, "SELECT ts,uid,pid,kind,info FROM events WHERE kind LIKE 'sec:%' ORDER BY id DESC LIMIT 60") });
       case 'a_down': A(); return ok({ down: await all(env, 'SELECT p.id,p.name,p.uid,u.name un,p.fail,p.seen FROM proxies p JOIN users u ON u.id=p.uid WHERE p.fail>=2 ORDER BY p.seen LIMIT 50') });
+      case 'a_announce': { O(); const t = String(b.text || '').replace(/[<>]/g, '').trim().slice(0, 400); if (t) await metaSet(env, 'ann', JSON.stringify({ t, ts: Date.now() })); else await run(env, "DELETE FROM meta WHERE k='ann'"); await ev(env, 'act:announce', { uid: u.id }); return ok({ text: t }); }
+      case 'a_maint': { O(); const t = String(b.text || '').replace(/[<>]/g, '').trim().slice(0, 200); if (b.on) await metaSet(env, 'maint', t || '1'); else await run(env, "DELETE FROM meta WHERE k='maint'"); await ev(env, 'act:maint', { uid: u.id, info: b.on ? 'on' : 'off' }); return ok({ on: !!b.on }); }
+      case 'a_status': { A(); // health of the bot itself: data sizes, last monitor run, today's traffic, webhook state
+        const d = day(), n = async (t) => (await one(env, `SELECT COUNT(*) n FROM ${t}`)).n || 0;
+        const [users, proxies, events, shares, metaN, tod, lc, ann, maint, wh] = await Promise.all([n('users'), n('proxies'), n('events'), n('shares'), n('meta'), one(env, 'SELECT COALESCE(SUM(req),0) r, COALESCE(SUM(bytes),0) b FROM usage WHERE day=?', d), metaGet(env, 'lc'), metaGet(env, 'ann'), metaGet(env, 'maint'), tg(env, 'getWebhookInfo', {})]);
+        const w = wh && wh.result || {}; let host = ''; try { host = new URL(w.url).host; } catch {}
+        return ok({ version: VERSION, bundle: BUNDLE, rows: { users, proxies, events, shares, meta: metaN }, today: { req: tod.r, bytes: tod.b }, cron: Number(lc) || 0, announce: !!ann, maint: maint ? (maint === '1' ? '' : maint) : null, hook: { host, pending: w.pending_update_count || 0, err: w.last_error_message || '', errAt: (w.last_error_date || 0) * 1000, ok: !!w.url } }); }
+      case 'a_fixhook': { O(); const r2 = await setup(env, origin); return ok({ hook: !!(r2.webhook && r2.webhook.ok), menu: !!(r2.menu && r2.menu.ok) }); }
+      case 'a_export': { O(); // everything the bot knows, so a new database can be filled again (usage: last 30 days only)
+        const [users, proxies, shares, admins, channels, meta, usage] = await Promise.all([
+          all(env, 'SELECT id,name,joined,last,lang,banned,notify,extra FROM users ORDER BY id LIMIT 20000'), all(env, 'SELECT id,uid,name,url,enter,secret,created,fail,seen FROM proxies ORDER BY created LIMIT 20000'),
+          all(env, 'SELECT alias,pid,uid,salt,hash,created,uses FROM shares LIMIT 20000'), all(env, 'SELECT id FROM admins'), all(env, 'SELECT id,title FROM channels'),
+          all(env, "SELECT k,v FROM meta WHERE k LIKE 'off:%' OR k LIKE 'pl:%' OR k LIKE 'ver:%' OR k LIKE 'geo:%' OR k LIKE 'pm:%' OR k LIKE 'ps:%' OR k LIKE 'np:%' OR k='fjoff' LIMIT 40000"), all(env, 'SELECT pid,day,req,bytes FROM usage WHERE day>=? LIMIT 40000', ago(30))]);
+        await ev(env, 'act:export', { uid: u.id, info: { users: users.length, proxies: proxies.length } });
+        return ok({ data: { app: 'bzgz-proxy-full', v: 1, ts: Date.now(), version: VERSION, users, proxies, shares, admins, channels, meta, usage } }); }
+      case 'a_import': { O(); // one chunk (max 40 rows) of an export file; existing rows are never overwritten
+        const rows = Array.isArray(b.rows) ? b.rows.slice(0, 40) : [], I = (x) => Math.max(0, Math.floor(Number(x) || 0)), st = [];
+        const PU = /^https:\/\/tgp-[a-z0-9]{6}\.[a-z0-9-]+\.workers\.dev$/, PE = /^https:\/\/t\.me\/webproxy\?server=[^&]+&secret=[0-9a-f]{32}$/;
+        for (const x of rows) {
+          if (!x || typeof x !== 'object') continue;
+          if (b.t === 'users' && Number(x.id) > 0) st.push(bind(env, 'INSERT OR IGNORE INTO users(id,name,joined,last,lang,banned,notify,jchk,extra) VALUES(?,?,?,?,?,?,?,0,?)', [Number(x.id), String(x.name || 'User').slice(0, 60), I(x.joined), I(x.last), LANGS[x.lang] ? x.lang : null, x.banned ? 1 : 0, x.notify === 0 ? 0 : 1, x.extra ? String(x.extra).slice(0, 500) : null]));
+          else if (b.t === 'proxies' && /^tgp-[a-z0-9]{6}$/.test(String(x.id)) && PU.test(String(x.url)) && PE.test(String(x.enter)) && /^[A-Za-z0-9]{24}$/.test(String(x.secret)) && Number(x.uid) > 0) st.push(bind(env, 'INSERT OR IGNORE INTO proxies(id,uid,name,url,enter,secret,created,fail,seen) VALUES(?,?,?,?,?,?,?,0,?)', [String(x.id), Number(x.uid), String(x.name || x.id).slice(0, 40), String(x.url), String(x.enter), String(x.secret), I(x.created), I(x.seen)]));
+          else if (b.t === 'shares' && /^[a-z0-9-]{3,32}$/.test(String(x.alias)) && /^tgp-[a-z0-9]{6}$/.test(String(x.pid))) st.push(bind(env, 'INSERT OR IGNORE INTO shares(alias,pid,uid,salt,hash,created,uses) VALUES(?,?,?,?,?,?,?)', [String(x.alias), String(x.pid), Number(x.uid) || 0, String(x.salt || '').slice(0, 64), String(x.hash || '').slice(0, 128), I(x.created), I(x.uses)]));
+          else if (b.t === 'admins' && Number(x.id) > 0) st.push(bind(env, 'INSERT OR IGNORE INTO admins(id) VALUES(?)', [Number(x.id)]));
+          else if (b.t === 'channels' && /^(@[A-Za-z0-9_]{4,}|-?\d{5,})$/.test(String(x.id))) st.push(bind(env, 'INSERT OR IGNORE INTO channels(id,title) VALUES(?,?)', [String(x.id), String(x.title || '').slice(0, 80)]));
+          else if (b.t === 'meta' && /^((off|pl|ver|geo|pm|ps):tgp-[a-z0-9]{6}|np:\d+|fjoff)$/.test(String(x.k))) st.push(bind(env, 'INSERT OR IGNORE INTO meta(k,v) VALUES(?,?)', [String(x.k), String(x.v ?? '').slice(0, 300)]));
+          else if (b.t === 'usage' && /^tgp-[a-z0-9]{6}$/.test(String(x.pid)) && /^\d{4}-\d{2}-\d{2}$/.test(String(x.day))) st.push(bind(env, 'INSERT OR IGNORE INTO usage(pid,day,req,bytes) VALUES(?,?,?,?)', [String(x.pid), String(x.day), I(x.req), I(x.bytes)]));
+        }
+        if (!['users', 'proxies', 'shares', 'admins', 'channels', 'meta', 'usage'].includes(b.t)) return bad('badfile');
+        if (st.length) await env.DB.batch(st);
+        return ok({ n: st.length, skipped: rows.length - st.length }); }
       case 'a_bc': O(); if (!String(b.text || '').trim()) return bad('empty'); await metaSet(env, 'bc', JSON.stringify({ text: String(b.text), cur: 0, sent: 0 })); return ok();
     }
     return bad('route', 404);
@@ -993,6 +1173,7 @@ async function pruneEvents(env) {
   await run(env, 'DELETE FROM events WHERE ts<?', Date.now() - 45 * 864e5);
 }
 async function cron(env) {
+  await metaSet(env, 'lc', String(Date.now())); // heartbeat shown in the owner's System tab
   const bc = JSON.parse((await metaGet(env, 'bc')) || 'null');
   if (bc) {
     const us = await all(env, 'SELECT id FROM users WHERE id>? AND banned=0 ORDER BY id LIMIT 20', bc.cur);

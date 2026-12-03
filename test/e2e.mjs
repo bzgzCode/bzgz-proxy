@@ -37,7 +37,9 @@ globalThis.WebSocketPair = function () { const [a, b] = pair(); this[0] = a; thi
 /* ---- fake Telegram upstream (independent implementation with node:crypto) ---- */
 const sha = (b) => crypto.createHash('sha256').update(b).digest();
 const ups = [];
-globalThis.fetch = async (url) => {
+let repResp = null; const repBodies = [];
+globalThis.fetch = async (url, init) => {
+  if (String(url).startsWith('https://report.test/')) { repBodies.push(init && init.body); return new Response(typeof repResp === 'string' ? repResp : JSON.stringify(repResp)); }
   const m = String(url).match(/^https:\/\/kws(\d)(-1)?\.web\.telegram\.org\/apiws$/);
   if (!m) throw new Error('no network: ' + url);
   const [a, b] = pair();
@@ -62,7 +64,7 @@ globalThis.fetch = async (url) => {
 };
 
 const mod = await import(pathToFileURL(tmp).href);
-const worker = mod.default, ctx = { waitUntil() {} };
+let worker = mod.default, ctx = { waitUntil() {} };
 const BASE = 'https://worker.test';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const waitFor = async (cond, ms = 4000) => { const t0 = Date.now(); while (!cond()) { if (Date.now() - t0 > ms) throw new Error('timeout waiting for condition'); await sleep(4); } };
@@ -303,6 +305,44 @@ test('lane that cannot open is retried, other lanes survive', async () => {
   app.send(1, 1); await sleep(80); app.send(1, 2);
   await waitFor(() => app.closed(2), 8000);
   ok(!app.closed(1) && !app.ctls.some((x) => x.t === 'close'), 'lane 1 and the session must stay up'); c.stop();
+}, true);
+
+/* ---- live limits answered by the bot to the usage report (core 6.4+) ---- */
+let nFresh = 0;
+const fresh = async () => { // a new instance of the core (module state like the report timer starts clean); through the wrapper it needs its own copy of core.js too
+  const n = ++nFresh;
+  if (!process.env.BZGZ_WRAP) return (await import(pathToFileURL(tmp).href + '?n=' + n)).default;
+  fs.copyFileSync(path.join(dir, 'core.js'), path.join(dir, `core${n}.js`));
+  fs.writeFileSync(path.join(dir, `wrapped${n}.mjs`), fs.readFileSync(tmp, 'utf8').replaceAll('./core.js', `./core${n}.js`));
+  return (await import(pathToFileURL(path.join(dir, `wrapped${n}.mjs`)).href)).default;
+};
+const LIM = { REPORT: 'https://report.test/r', PID: 'tgp-test01', SECRET: 'sec' };
+test('limits: stop answer closes the door for new lanes, running lanes survive', async () => {
+  const keep = worker; worker = await fresh(); repResp = { x: 1, u: 60, dv: 0 }; repBodies.length = 0;
+  try {
+    const c = await boot(HEX(), { ...LIM }, '3.3.3.3'), { app } = c;
+    app.send(1, 1); await waitFor(() => repBodies.length > 0, 3000); await sleep(150);
+    ok(JSON.parse(repBodies[0]).p === 'tgp-test01', 'report must carry the proxy id');
+    app.send(1, 2); await waitFor(() => app.closed(2), 8000);
+    ok(!app.closed(1), 'lane that was already running must keep working'); c.stop();
+  } finally { worker = keep; }
+}, true);
+test('limits: max devices counts distinct IPs, same device may open more lanes', async () => {
+  const keep = worker; worker = await fresh(); repResp = { x: 0, u: 0, dv: 1 };
+  try {
+    const S = HEX(), a = await boot(S, { ...LIM }, '4.4.4.4');
+    a.app.send(1, 1); await waitFor(() => repBodies.length > 0, 3000); await sleep(150);
+    a.app.send(1, 2); await sleep(150); ok(!a.app.closed(2), 'same device, second lane must be allowed');
+    const b = await boot(S, { ...LIM }, '5.5.5.5'); b.app.send(1, 1); await waitFor(() => b.app.closed(1), 8000);
+    a.c = a; a.stop(); b.stop();
+  } finally { worker = keep; }
+}, true);
+test('limits: garbage answers are clamped or ignored', async () => {
+  const keep = worker; worker = await fresh(); repResp = '<html>not json</html>';
+  try {
+    const c = await boot(HEX(), { ...LIM }, '6.6.6.6'); c.app.send(1, 1); await waitFor(() => repBodies.length > 0, 3000); await sleep(150);
+    c.app.send(1, 2); await sleep(150); ok(!c.app.closed(1) && !c.app.closed(2), 'non-JSON answer must not break anything'); c.stop();
+  } finally { worker = keep; }
 }, true);
 
 let fail = 0;

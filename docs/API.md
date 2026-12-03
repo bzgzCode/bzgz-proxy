@@ -18,6 +18,9 @@ All routes are `POST /api/<route>` with the Telegram `initData` in the `x-init` 
 | `kit`, `tickets`, `ticket`, `tnew` | user | emergency kit, support |
 | `a_stats`, `a_users`, `a_user`, `a_ban`, `a_adduser`, `a_tickets`, `a_reply`, `a_close` | admin | management |
 | `a_activity`, `a_errors`, `a_secev`, `a_down` | admin | reports |
+| `a_status` | admin | bot health: version, cron heartbeat, webhook info, today's traffic, row counts |
+| `a_announce` `{text}`, `a_maint` `{on,text}`, `a_fixhook` | owner | announcement, maintenance mode, re-run webhook/menu setup |
+| `a_export` / `a_import` `{t,rows}` | owner | full backup; import takes ≤ 40 rows of one table per call (`users`, `proxies`, `shares`, `admins`, `channels`, `meta`, `usage`), `INSERT OR IGNORE` |
 | `a_errors_clear`, `a_admins`, `a_addadmin`, `a_rmadmin`, `a_channels`, `a_addch`, `a_rmch`, `a_fj`, `a_bc` | owner | settings, broadcast |
 
 Other endpoints: `/hook/<WH_SECRET>` (Telegram webhook), `/setup/<WH_SECRET>`, `/app` (Mini App), `/r` (proxy usage report), `/u` (usage page).
@@ -26,4 +29,17 @@ Other endpoints: `/hook/<WH_SECRET>` (Telegram webhook), `/setup/<WH_SECRET>`, `
 `down`/`up` (outages), `quota`, `sec:lock|rotate|tokbad|ban|unban`, `act:create|update|delete|power|rename|share|unshare|backup|restore`, `err`. Info is scrubbed of tokens and ids; rows older than 45 days are pruned daily.
 
 ## Meta keys (D1 `meta`)
-`off:<pid>`, `pl:<pid>` (location), `ver:<pid>`, `geo:<pid>`, `pm:<pid>` (fav/tag), `ff:<pid>` (first failure), `np:<uid>` (muted alerts), `qa:<uid>` (last quota alert day), `evp` (last prune day).
+`off:<pid>`, `pl:<pid>` (location), `ver:<pid>`, `geo:<pid>`, `pm:<pid>` (fav/tag), `ff:<pid>` (first failure), `np:<uid>` (muted alerts), `qa:<uid>` (last quota alert day), `evp` (last prune day), `ann` (announcement), `maint` (maintenance mode, `1` or a message), `lc` (last cron run).
+
+
+## 7.9 additions
+
+| route | body | notes |
+|---|---|---|
+| `pset` | `{id, dv?, cap?, exp?, note?}` | `dv` max devices (0 = unlimited, max 500), `cap` MB per day, `exp` ms timestamp, `note` text. Returns `{set}`. |
+| `ubot_info` | – | `{on, name, since, sessions}` |
+| `ubot_add` | `{token, password}` | password 8–64 chars; errors `ub_token`, `ub_pw`, `ub_taken`, `ub_hook`, `slow` |
+| `ubot_kick` | `{password?}` | signs out every chat; with `password` also changes it |
+| `ubot_del` | – | removes the bot and its webhook |
+
+`POST /r` (proxy → bot usage report) now answers `{x, u, dv, ip}`: `x=1` stop for `u` seconds, `dv` max devices, `ip` lanes per device.

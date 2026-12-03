@@ -1,5 +1,21 @@
 # Changelog
 
+## 7.9 (core v6.4, bundle v13 — update your proxies once to enable limits)
+
+- **Live limits for every proxy:** the bot answers each usage report with what the core must enforce right now — pause (daily cap reached or expiry date passed), maximum simultaneous devices (distinct IPs) and lanes per device. Limits reach a proxy within about 5 minutes. They are practical limits, not billing: usage is reported in batches, devices are counted per running worker instance, and connections that are already open may finish.
+- **Per-proxy settings (⚙️ on the card):** max devices, daily GB cap, expiry date and a private note; badges on the card; Telegram alert once per day when a limit stops a proxy. API: `pset`.
+- **Personal bot:** a user can attach their own Telegram bot (from @BotFather) and manage proxies from it — list, usage, "add to Telegram" button, device and daily-cap buttons. Protected by a password: PBKDF2 hash with a salt, 12-hour sessions per chat (max 3), 5 wrong tries lock it for 15 minutes with an alert, the password message is deleted at once. The bot token is stored AES-GCM encrypted (key derived from `WH_SECRET`; rotating `WH_SECRET` means re-adding the bot). Webhook `/ub/<bot id>/<secret>` also checks Telegram's secret-token header. API: `ubot_info`, `ubot_add`, `ubot_kick`, `ubot_del`. Personal bot secrets are never part of the export file.
+- **Panel:** new Guide (quick start, feature tiles, 15 questions in fa/en/ru with live search and categories), nicer accordion, debounced search, lighter rendering for long proxy lists.
+- Tests: backend (`t6`), core limits end-to-end, UI.
+
+## 7.8 (core v6.3, bundle v12 — update your proxies once to get the faster connect)
+
+- **Faster connect on bad networks:** if the first WebSocket handshake of the bridge page hangs (typical on lossy mobile networks, where a browser waits 5–10 s before giving up), a second socket is raced after 1.8 s and a third after 4.2 s; the first one that opens wins and the others are closed. Healthy networks open exactly one socket, as before. Covered by `test/bridge.mjs`, which runs the real bridge script in a fake browser.
+- **Owner tools (System tab in the admin panel):** bot health (version, last monitor run, Telegram webhook state and last error, today's requests/traffic, stored rows), announcement shown on every user's home screen, maintenance mode (users cannot create/update proxies, in the panel and in the bot; existing proxies keep working), "re-set webhook & menu" button, and a **full backup / restore** of everything the bot stores (users, proxies, shares, settings, 30 days of usage) in chunks, never overwriting existing rows.
+- **QR code** for every proxy link (button ▦ on the card): generated inside the panel (no library, no network), shareable as a PNG.
+- **Panel polish:** coloured status edge on proxy cards, press feedback and light haptics, reduced-motion support, banner cards.
+- API: `a_announce`, `a_maint`, `a_status`, `a_fixhook`, `a_export`, `a_import` (owner/admin only); `me` now also returns `ann` and `maint`.
+
 ## 7.6 (core v6.2, bundle v11 — proxies need no update)
 
 Professional panel + monitoring release. Everything runs on the Cloudflare free plan; nothing is estimated or faked (numbers come from real health checks, reports and usage rows).

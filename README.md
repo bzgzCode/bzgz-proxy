@@ -33,6 +33,9 @@ You can run your own copy of the bot (see [Quick start](#quick-start)) or use th
 | 📈 | **Monitoring** | Outage history, 7/30-day uptime, down/recovery and quota alerts (switchable), stability test. |
 | 🛡️ | **Security centre** | Token permission check, security log, backup/restore, activity log. |
 | 🎨 | **Dashboard** | Search, favorites, categories, dark/light theme, lite mode. |
+| ⚙️ | **Per-proxy limits** | Max devices, daily GB cap, expiry date and a note for each proxy. Enforced by the proxy within ~5 minutes (practical limits, not billing). |
+| 🤖 | **Personal bot** | Manage your proxies from your own Telegram bot behind a password (hashed, 12 h sessions, 5 tries → 15 min lock, token stored encrypted). |
+| 🩺 | **Owner tools** | System tab: bot health, announcements, maintenance mode, webhook repair, full backup/restore. |
 | 🆘 | **Emergency kit** | All your proxy links in one message to keep in Saved Messages. |
 | 🇮🇷 | **Country allow-list** | Optional “only Iran” (or any country list) per proxy. |
 | 🔄 | **Opt-in updates** | Updating is manual; your link and settings stay the same. |

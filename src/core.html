@@ -14,7 +14,7 @@
 //  - dial to Telegram retries; lane back-pressure cap; per-IP and global lane caps; optional GEO allow-list
 //  - AES-CTR counter maths without BigInt; stream position is advanced synchronously (no ordering races)
 //  - frame reader tolerates frames split across WebSocket messages
-const VERSION = '6.2';
+const VERSION = '6.4';
 const enc = new TextEncoder();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -149,12 +149,20 @@ function specDial(key) { const [dc, m] = key.split('|'); const p = dial(Number(d
 
 /* ---------------- usage self-report ---------------- */
 const M = { r: 0, b: 0, t: 0 };
+// Live settings pushed by the bot in the answer to every report: {x:1 stop, u:ttl s, dv:max devices, ip:lanes per device}. Clamped; expires by itself.
+let CFG = { x: 0, u: 0, dv: 0, ip: 0 };
+function setCfg(c) {
+  const n = (v, lo, hi) => { v = Number(v) | 0; return v < lo ? 0 : v > hi ? hi : v; };
+  if (!c || typeof c !== 'object') return;
+  CFG = { x: c.x ? 1 : 0, u: Date.now() + n(c.u, 0, 3600) * 1000, dv: n(c.dv, 0, 500), ip: n(c.ip, 0, 2000) };
+}
+const stopped = () => !!(CFG.x && Date.now() < CFG.u);
 function tick(env, ctx, r = 0) {
   M.r += r;
   if (!env.REPORT || !env.PID || Date.now() - M.t < 300000 || (!M.r && !M.b)) return;
   const body = JSON.stringify({ p: env.PID, k: env.SECRET, r: M.r, b: M.b });
   M.r = 0; M.b = 0; M.t = Date.now();
-  ctx.waitUntil(fetch(env.REPORT, { method: 'POST', body, headers: { 'content-type': 'application/json' } }).catch(() => {}));
+  ctx.waitUntil(fetch(env.REPORT, { method: 'POST', body, headers: { 'content-type': 'application/json' } }).then((x) => x.json()).then(setCfg).catch(() => {}));
 }
 
 /* ---------------- decoy: a small Persian blog, different for every hostname ---------------- */
@@ -241,20 +249,25 @@ function lane(id,first){
   w.onclose=function(){finish()};w.onerror=function(){};
   try{w.send(rw(first,W.sid))}catch(e){finish();return}
   setTimeout(warm,0);return}
+ var pend=0;
  function retry(){
   if(L.open||L.done||closed)return;
   if(++L.tries>3){if(++fails>=6)shutdown();else finish();return}
   setTimeout(dial,[0,250,700,1500][L.tries])}
+ // A handshake that hangs (lossy mobile network) never errors, so we race a second and third socket instead of waiting for the timeout: first one open wins.
  function dial(){
-  if(L.done||closed)return;
-  var ws,bad=false;
-  function fail(){if(bad)return;bad=true;retry()}
-  try{ws=new WebSocket('wss://'+location.host+'/api/v1/ws',['tproxy-lane-v1.'+sess+'.'+id])}catch(e){fail();return}
-  ws.binaryType='arraybuffer';L.ws=ws;
-  ws.onopen=function(){L.open=true;fails=0;lastUse=Date.now();for(var i=0;i<L.q.length;i++)ws.send(L.q[i]);L.q=[]};
-  ws.onmessage=function(ev){if(typeof ev.data==='string')return;var b=new Uint8Array(ev.data);down+=b.length;toApp(ev.data);if(b[0]===3){L.done=true;try{ws.close()}catch(e){}delete lanes[id]}};
-  ws.onclose=function(){if(!L.open){fail();return}finish()};
-  ws.onerror=function(){if(!L.open)fail()}}
+  if(L.done||closed||L.open)return;
+  var ws,dead=false;pend++;
+  function lost(){if(dead)return;dead=true;pend--;if(!L.open&&!L.done&&pend===0)retry()}
+  try{ws=new WebSocket('wss://'+location.host+'/api/v1/ws',['tproxy-lane-v1.'+sess+'.'+id])}catch(e){lost();return}
+  ws.binaryType='arraybuffer';
+  ws.onopen=function(){
+   if(L.open||L.done){dead=true;pend--;try{ws.close()}catch(e){}return}
+   L.open=true;L.ws=ws;fails=0;lastUse=Date.now();for(var i=0;i<L.q.length;i++)ws.send(L.q[i]);L.q=[]};
+  ws.onmessage=function(ev){if(L.ws!==ws||typeof ev.data==='string')return;var b=new Uint8Array(ev.data);down+=b.length;toApp(ev.data);if(b[0]===3){L.done=true;try{ws.close()}catch(e){}delete lanes[id]}};
+  ws.onclose=function(){if(L.ws===ws&&L.open){finish();return}lost()};
+  ws.onerror=function(){if(!L.open)lost()}}
+ setTimeout(dial,1800);setTimeout(dial,4200);
  dial()}
 function frame(t,id,f){
  if(t===16){
@@ -422,8 +435,8 @@ async function laneWs(req, env, ctx, cfg, host) {
   if (!m || !(await valid(cfg, m[1], 's'))) return decoy(host, '/404');
   const id = Number(m[2]);
   if (!id || id > 0xffffff) return decoy(host, '/404');
-  const ip = req.headers.get('cf-connecting-ip') || '?', perIp = Number(env.LANES_PER_IP) || 1024, total = Number(env.MAX_LANES) || 2000;
-  if ((IPS.get(ip) || 0) >= perIp || LIVE >= total) return decoy(host, '/404');
+  const ip = req.headers.get('cf-connecting-ip') || '?', perIp = CFG.ip || Number(env.LANES_PER_IP) || 1024, total = Number(env.MAX_LANES) || 2000;
+  if (stopped() || (IPS.get(ip) || 0) >= perIp || LIVE >= total || (CFG.dv && !IPS.has(ip) && IPS.size >= CFG.dv)) return decoy(host, '/404');
   IPS.set(ip, (IPS.get(ip) || 0) + 1); LIVE++;
   let freed = false;
   const release = () => { if (freed) return; freed = true; LIVE--; const n = (IPS.get(ip) || 1) - 1; if (n > 0) IPS.set(ip, n); else IPS.delete(ip); };
@@ -460,7 +473,7 @@ async function route(req, env, ctx) {
     return decoy(host, '/');
   }
   if (p === '/api/v1/session') {
-    if (req.method === 'POST') return session(req, cfg, host);
+    if (req.method === 'POST') return stopped() ? decoy(host, '/404') : session(req, cfg, host);
     if (req.method === 'DELETE') return new Response(null, { status: 204 });
     return decoy(host, '/404');
   }

@@ -350,7 +350,7 @@ html.lite *,html.lite{animation:none!important;transition:none!important}html.li
 .pb{display:inline-block;padding:2px 9px;border-radius:99px;font-size:11.5px;background:var(--in);border:1px solid var(--bd);margin-inline-end:4px}`;document.head.appendChild(css);
 const applyTh=()=>{const v=store('th')||'auto',d=v=='auto'?(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'):v;document.documentElement.dataset.th=d;document.documentElement.classList.toggle('lite',store('lite')=='1');
  const m=document.querySelector('meta[name=theme-color]');if(m)m.content=d=='light'?'#e4eef3':'#0a0f28';try{tg?.setHeaderColor(d=='light'?'#e4eef3':'#0a0f28');tg?.setBackgroundColor(d=='light'?'#e4eef3':'#0a0f28')}catch(e){}};applyTh();
-window.setTh=v=>{store('th',v);applyTh();rMe2()};window.setLite=v=>{store('lite',v?'1':'0');applyTh()};
+window.setTh=v=>{store('th',v);applyTh();R.me()};window.setLite=v=>{store('lite',v?'1':'0');applyTh()};
 /* helpers */
 const KN=k=>({'act:create':'➕','act:update':'🔄','act:delete':'🗑️','act:power':'⏻','act:rename':'✏️','act:share':'🤝','act:unshare':'🚫','act:backup':'💾','act:restore':'♻️','sec:lock':'🔐','sec:rotate':'🔁','sec:tokbad':'⚠️','sec:ban':'⛔','sec:unban':'✅',down:'🔴',up:'🟢',quota:'📈',err:'❗'}[k]||'•');
 const pname=id=>(P.find(p=>p.id==id)||{}).name||'';
@@ -407,7 +407,7 @@ window.bkDl=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(
 window.rsGo=()=>go(async()=>{let d;try{d=JSON.parse($('#rs').value)}catch{throw new Error('badfile')}const r=await api('restore',{data:d});toast(f('rsOk',{a:r.added,u:r.updated,s:r.skipped}));closeM()});
 window.actM=()=>go(async()=>{if(!P.length){const r=await api('proxies');P=r.proxies}const r=await api('events',{});modal(`<h3>🕘 ${t('act')}</h3>`+(r.events.map(evRow).join('')||`<p style="color:var(--m)">${t('noAct')}</p>`))});
 /* admin tabs */
-window.rAdmin=R.admin=async function(){const T=[['stats',t('aS')],['users',t('aU')],['tickets',t('aT')],['activity',t('aAct')],['errors',t('aErr')],['down',t('aDn')],['secev',t('aSe')]];if(S.user.role=='owner')T.push(['settings',t('aG')]);
+window.rAdmin=R.admin=async function(){const T=[['stats',t('aS')],['system',t('aSys')],['users',t('aU')],['tickets',t('aT')],['activity',t('aAct')],['errors',t('aErr')],['down',t('aDn')],['secev',t('aSe')]];if(S.user.role=='owner')T.push(['settings',t('aG')]);
  view(`<div class="tg">${T.map(x=>`<span class="pill ${x[0]==AC?'on':''}" onclick="AC='${x[0]}';rAdmin()">${x[1]}</span>`).join('')}</div><div id="ab"></div>`);await A[AC]()};
 const bars=(a)=>{const m=Math.max(1,...a.map(x=>x.n));return `<div class="spark" style="height:56px">${a.map(x=>`<i style="height:${Math.max(10,x.n/m*100)}%" title="${x.n}"></i>`).join('')}</div>`};
 A.activity=async()=>{const r=await api('a_activity');$('#ab').innerHTML=`<div class="grid"><div class="kpi"><b>${n(r.users.reduce((a,x)=>a+x.n,0))}</b><small>${t('newU')}</small></div><div class="kpi"><b>${n(r.proxies.reduce((a,x)=>a+x.n,0))}</b><small>${t('newP')}</small></div><div class="kpi"><b>${n(r.outages)}</b><small>${t('aDn')}</small></div><div class="kpi"><b>${n(r.errors)}</b><small>${t('aErr')}</small></div></div><div class="card" style="margin-top:14px">${bars(r.users)}${bars(r.proxies)}</div><div class="card">${r.kinds.map(k=>`<div class="row"><span>${KN(k.kind)} ${esc(k.kind)}</span><b>${n(k.n)}</b></div>`).join('')||'<p>—</p>'}</div>`};
@@ -415,5 +415,235 @@ A.errors=async()=>{const r=await api('a_errors');$('#ab').innerHTML=`<div class=
 A.down=async()=>{const r=await api('a_down');$('#ab').innerHTML=`<div class="card">${r.down.map(p=>`<div class="row" onclick="auser(${p.uid})" style="cursor:pointer"><span><i class="dot bad"></i>${esc(p.name)} <small>${esc(p.un)}</small></span><span>${rel(p.seen)}</span></div>`).join('')||`<p style="color:var(--m)">${t('noDn')}</p>`}</div>`};
 A.secev=async()=>{const r=await api('a_secev');$('#ab').innerHTML=`<div class="card">${r.events.map(e=>`<div class="ev"><b>${KN(e.kind)} ${esc(e.kind)}</b> <code>${e.uid}</code><br><small>${new Date(e.ts).toLocaleString(loc[LG])}${e.info?' · '+esc(e.info):''}</small></div>`).join('')||`<p style="color:var(--m)">${t('scNone')}</p>`}</div>`};
 })();
+</script>
+<script>
+/* ---------- 7.8: owner System tab, announcements, maintenance, full backup, polish ---------- */
+try{(()=>{
+const D={
+aSys:['System','سیستم','Система'],sysH:['Bot health','سلامت ربات','Состояние бота'],sysV:['Version','نسخه','Версия'],sysCr:['Monitor last ran','آخرین اجرای مانیتور','Последний запуск'],sysCrW:['The monitor has not run for a while — check the cron trigger.','مانیتور مدتیه اجرا نشده — تریگر کرون رو چک کن.','Монитор давно не запускался — проверьте cron.'],
+sysHk:['Telegram webhook','وبهوک تلگرام','Webhook'],sysHkOk:['connected','وصله','подключён'],sysHkNo:['NOT set','تنظیم نشده','НЕ задан'],sysPend:['waiting updates','پیام در صف','в очереди'],sysErr:['Last Telegram error','آخرین خطای تلگرام','Последняя ошибка'],
+sysTd:['Requests today (all proxies)','درخواست امروز (همه پروکسی‌ها)','Запросов сегодня'],sysTdN:['Cloudflare\'s free limit is 100,000 requests per day per Cloudflare account, so this total is spread over the owners\' accounts.','سقف رایگان کلودفلر ۱۰۰ هزار درخواست در روز برای هر حساب کلودفلره؛ این مجموع بین حساب‌های صاحبان پروکسی پخش شده.','Лимит Cloudflare — 100 000 запросов в день на аккаунт, этот итог распределён по аккаунтам владельцев.'],
+sysRows:['Stored rows','ردیف‌های ذخیره‌شده','Записей'],sysFix:['Re-set webhook & menu','تنظیم دوباره‌ی وبهوک و منو','Перенастроить webhook'],sysFixOk:['Webhook and menu updated','وبهوک و منو به‌روز شد','Webhook обновлён'],
+anH:['Announcement for all users','اعلان برای همه‌ی کاربران','Объявление для всех'],anD:['Shown on every user\'s home screen in the panel. Leave empty and save to remove it.','روی صفحه‌ی اصلی پنل همه‌ی کاربران نشون داده می‌شه. خالی بذار و ذخیره کن تا برداشته بشه.','Показывается на главном экране у всех. Пусто — убрать.'],anPh:['Message (max 400 characters)','پیام (حداکثر ۴۰۰ حرف)','Сообщение (до 400 символов)'],sv:['Save','ذخیره','Сохранить'],
+mnH:['Maintenance mode','حالت تعمیر','Режим обслуживания'],mnD:['While on, users cannot create or update proxies (existing proxies keep working; admins are not blocked).','تا وقتی روشنه کاربرها نمی‌تونن پروکسی بسازن یا آپدیت کنن (پروکسی‌های فعلی کار می‌کنن؛ ادمین‌ها محدود نمی‌شن).','Пока включён, пользователи не могут создавать и обновлять прокси (существующие работают).'],mnPh:['Message for users (optional)','پیام برای کاربران (اختیاری)','Сообщение (необязательно)'],mnOn:['Switch on','روشن کن','Включить'],mnOff:['Switch off','خاموش کن','Выключить'],mnNow:['Maintenance is ON','حالت تعمیر روشنه','Обслуживание ВКЛ'],mnUser:['Maintenance in progress — creating and updating proxies is paused for now.','در حال تعمیر — ساخت و آپدیت پروکسی فعلاً متوقفه.','Идёт обслуживание — создание и обновление прокси приостановлено.'],e_maint:['Maintenance in progress — try again later.','در حال تعمیر — کمی بعد دوباره امتحان کن.','Идёт обслуживание — повторите позже.'],
+fbH:['Full backup (owner)','بکاپ کامل (مالک)','Полная копия'],fbD:['Everything the bot stores: users, proxies (with their secrets — keep the file private!), shares, settings and 30 days of usage. Restoring never overwrites existing rows.','هرچی ربات نگه می‌داره: کاربرها، پروکسی‌ها (با رمزشون — فایل رو خصوصی نگه دار!)، اشتراک‌ها، تنظیمات و ۳۰ روز مصرف. بازیابی هیچ ردیف موجودی رو بازنویسی نمی‌کنه.','Всё, что хранит бот: пользователи, прокси (с секретами — храните файл в тайне), настройки и 30 дней статистики. Восстановление не перезаписывает существующее.'],fbEx:['Download backup','دانلود بکاپ','Скачать копию'],fbIm:['Restore from file','بازیابی از فایل','Восстановить из файла'],fbRun:['Restoring… {n}%','در حال بازیابی… {n}%','Восстановление… {n}%'],fbDone:['Done: {n} rows restored','تمام شد: {n} ردیف بازیابی شد','Готово: {n} записей'],fbBad:['This is not a Bzgz full backup file.','این فایل بکاپ کامل Bzgz نیست.','Это не файл полной копии.']};
+const ix={en:0,fa:1,ru:2};for(const k in D)for(const l in ix)I[l][k]=D[k][ix[l]];
+const f=(k,o)=>t(k).replace(/\{(\w+)\}/g,(_,x)=>o[x]);
+const css=document.createElement('style');css.textContent=`.pc{border-inline-start:3px solid transparent;transition:border-color .3s}.pc.okc{border-inline-start-color:var(--ok)}.pc.badc{border-inline-start-color:var(--bad)}.pc.offc{border-inline-start-color:var(--m)}
+.btn:active,.ab:active{transform:scale(.96)}.ban{border-radius:24px;padding:14px 18px;margin-bottom:14px;line-height:1.8;border:1px solid var(--bd);background:var(--cd)}.ban.an{border-color:rgba(59,130,246,.5);background:linear-gradient(135deg,rgba(20,184,166,.12),rgba(59,130,246,.12))}.ban.mt{border-color:rgba(245,158,11,.6);background:rgba(245,158,11,.1)}
+.bar{height:8px;border-radius:9px;background:rgba(127,127,127,.2);overflow:hidden;margin:8px 0}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--p1),var(--p2))}.bar i.w{background:#f59e0b}.bar i.b{background:var(--bad)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}`;document.head.appendChild(css);
+/* banners on the home screen */
+const h0=R.home;window.rHome=R.home=async function(){await h0();const v=$('#view');let h='';if(S&&S.ann)h+=`<div class="ban an">📣 ${esc(S.ann)}</div>`;if(S&&S.maint!==null&&S.maint!==undefined)h+=`<div class="ban mt">🛠️ ${esc(S.maint||t('mnUser'))}</div>`;if(h)v.insertAdjacentHTML('afterbegin',h)};
+/* status accent on proxy cards + light haptics */
+const u0=R.use;window.rUse=R.use=async function(){await u0();document.querySelectorAll('.pc').forEach(c=>{const p=P.find(x=>x.id==c.dataset.id);if(p)c.classList.add(p.off?'offc':p.fail>=2?'badc':'okc')})};
+document.addEventListener('click',e=>{if(e.target.closest&&e.target.closest('.btn,.ab,nav button,.pill')){try{tg.HapticFeedback.impactOccurred('light')}catch(x){}}},true);
+/* System tab */
+const dl=(name,txt)=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4e3)};
+A.system=async()=>{const s=await api('a_status'),own=S.user.role=='owner',old=s.cron&&Date.now()-s.cron>18*6e4,pc=Math.min(100,s.today.req/1000);
+ $('#ab').innerHTML=`<div class="card"><h3>🩺 ${t('sysH')}</h3>
+ <div class="row"><span>${t('sysV')}</span><b>${esc(s.version)} · ${esc(s.bundle)}</b></div>
+ <div class="row"><span>${t('sysCr')}</span><b style="color:${old||!s.cron?'var(--bad)':'var(--ok)'}">${s.cron?rel(s.cron):t('never')}</b></div>${old||!s.cron?`<p class="hint">${t('sysCrW')}</p>`:''}
+ <div class="row"><span>${t('sysHk')}</span><b style="color:${s.hook.ok?'var(--ok)':'var(--bad)'}">${s.hook.ok?'✅ '+t('sysHkOk'):'❌ '+t('sysHkNo')}</b></div>
+ ${s.hook.pending?`<div class="row"><span>${t('sysPend')}</span><b>${s.hook.pending}</b></div>`:''}${s.hook.err?`<p class="hint">${t('sysErr')}: ${esc(s.hook.err)}${s.hook.errAt?' · '+rel(s.hook.errAt):''}</p>`:''}
+ <div class="row"><span>${t('sysTd')}</span><b>${s.today.req.toLocaleString(loc[LG])} · ${fB(s.today.bytes)}</b></div><div class="bar"><i class="${pc>=80?'b':pc>=50?'w':''}" style="width:${Math.max(2,pc)}%"></i></div><p class="hint">${t('sysTdN')}</p>
+ <div class="row"><span>${t('sysRows')}</span><b>${Object.entries(s.rows).map(([k,v])=>k+' '+v).join(' · ')}</b></div></div>`+(own?`
+ <div class="card"><h3>📣 ${t('anH')}</h3><p class="hint">${t('anD')}</p><textarea id="an" maxlength="400" placeholder="${t('anPh')}"></textarea><button class="btn p" onclick="go(async()=>{await api('a_announce',{text:$('#an').value});S.ann=$('#an').value.replace(/[<>]/g,'').trim();toast(t('doneT'))})">${t('sv')}</button></div>
+ <div class="card"><h3>🛠️ ${t('mnH')}</h3><p class="hint">${t('mnD')}</p>${s.maint!==null?`<p><b style="color:var(--bad)">${t('mnNow')}</b>${s.maint?' · '+esc(s.maint):''}</p>`:''}<input id="mn" maxlength="200" placeholder="${t('mnPh')}" value="${esc(s.maint||'')}"><button class="btn p" onclick="go(async()=>{await api('a_maint',{on:${s.maint===null},text:$('#mn').value});AC='system';rAdmin()})">${s.maint===null?t('mnOn'):t('mnOff')}</button></div>
+ <div class="card"><button class="btn p" onclick="go(async()=>{const r=await api('a_fixhook');toast(r.hook?t('sysFixOk'):'❌');AC='system';rAdmin()})">🔗 ${t('sysFix')}</button></div>
+ <div class="card"><h3>💾 ${t('fbH')}</h3><p class="hint">${t('fbD')}</p><button class="btn p" onclick="fbEx()">⬇️ ${t('fbEx')}</button><label class="btn p" style="display:block;text-align:center;margin-top:10px;cursor:pointer;background:rgba(255,255,255,.08);box-shadow:none">⬆️ ${t('fbIm')}<input type="file" accept="application/json,.json" style="display:none" onchange="fbIm(this.files[0])"></label><p class="hint" id="fbs"></p></div>`:'')};
+window.fbEx=()=>go(async()=>{const r=await api('a_export');dl('bzgz-full-backup-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(r.data));toast(t('doneT'))});
+window.fbIm=f=>go(async()=>{if(!f)return;let d;try{d=JSON.parse(await f.text())}catch{throw new Error('badfile')}if(!d||d.app!=='bzgz-proxy-full')throw new Error('badfile');
+ const T=['users','proxies','shares','admins','channels','meta','usage'],tot=T.reduce((a,k)=>a+(d[k]||[]).length,0)||1;let done=0,ok=0;const o=$('#fbs');
+ for(const k of T){const rows=d[k]||[];for(let i=0;i<rows.length;i+=40){const r=await api('a_import',{t:k,rows:rows.slice(i,i+40)});ok+=r.n;done+=Math.min(40,rows.length-i);o.textContent=f2('fbRun',{n:Math.round(done/tot*100)})}}
+ o.textContent=f2('fbDone',{n:ok});toast(f2('fbDone',{n:ok}))});
+const f2=f;
+})()}catch(e){console.error('7.8 module',e)}
+</script>
+<script>
+/* ---------- QR codes for proxy links (inline encoder, nothing is sent anywhere) ---------- */
+try{(()=>{
+/* Minimal QR Code encoder: byte mode, error correction M, versions 1-10 (up to 174 bytes). Returns an array of rows of booleans, or null if the text is too long. */
+function qrMatrix(text){
+ var bytes=Array.from(new TextEncoder().encode(text)),ECC=[0,10,16,26,18,24,16,18,22,22,26],BLK=[0,1,1,2,2,4,4,4,5,5,5];
+ function raw(v){var r=(16*v+128)*v+64;if(v>=2){var a=Math.floor(v/7)+2;r-=(25*a-10)*a-55;if(v>=7)r-=36}return r}
+ var ver=0,cap=0;
+ for(var v=1;v<=10;v++){var dc=Math.floor(raw(v)/8)-ECC[v]*BLK[v];if(bytes.length<=dc-(v<10?2:3)){ver=v;cap=dc;break}}
+ if(!ver)return null;
+ var bits=[];function put(val,n){for(var i=n-1;i>=0;i--)bits.push((val>>>i)&1)}
+ put(4,4);put(bytes.length,ver<10?8:16);bytes.forEach(function(b){put(b,8)});
+ put(0,Math.min(4,cap*8-bits.length));while(bits.length%8)bits.push(0);
+ for(var pad=0xEC;bits.length<cap*8;pad^=0xEC^0x11)put(pad,8);
+ var data=[];for(var i=0;i<bits.length;i+=8){var x=0;for(var j=0;j<8;j++)x=(x<<1)|bits[i+j];data.push(x)}
+ function mul(a,b){var z=0;for(var i=7;i>=0;i--){z=(z<<1)^((z>>>7)*0x11D);z^=((b>>>i)&1)*a}return z&255}
+ function rs(d,deg){var div=new Array(deg).fill(0);div[deg-1]=1;var root=1;for(var i=0;i<deg;i++){for(var j=0;j<deg;j++){div[j]=mul(div[j],root);if(j+1<deg)div[j]^=div[j+1]}root=mul(root,2)}
+  var r=new Array(deg).fill(0);d.forEach(function(b){var f=b^r.shift();r.push(0);div.forEach(function(c,k){r[k]^=mul(c,f)})});return r}
+ var nb=BLK[ver],el=ECC[ver],rawCw=Math.floor(raw(ver)/8),ns=nb-rawCw%nb,sl=Math.floor(rawCw/nb),blocks=[],k=0;
+ for(var b=0;b<nb;b++){var dl=sl-el+(b<ns?0:1),dat=data.slice(k,k+dl);k+=dl;var e=rs(dat,el);if(b<ns)dat.push(0);blocks.push(dat.concat(e))}
+ var out=[];for(var c=0;c<blocks[0].length;c++)blocks.forEach(function(bl,bi){if(c!==sl-el||bi>=ns)out.push(bl[c])});
+ var size=ver*4+17,M=[],F=[];for(var y=0;y<size;y++){M.push(new Array(size).fill(false));F.push(new Array(size).fill(false))}
+ function setF(x,y,d){M[y][x]=d;F[y][x]=true}
+ for(var i2=0;i2<size;i2++){setF(6,i2,i2%2==0);setF(i2,6,i2%2==0)}
+ function finder(cx,cy){for(var dy=-4;dy<=4;dy++)for(var dx=-4;dx<=4;dx++){var d=Math.max(Math.abs(dx),Math.abs(dy)),x=cx+dx,y=cy+dy;if(x>=0&&x<size&&y>=0&&y<size)setF(x,y,d!=2&&d!=4)}}
+ finder(3,3);finder(size-4,3);finder(3,size-4);
+ var na=ver>1?Math.floor(ver/7)+2:0,ap=[6];if(na){var step=Math.ceil((ver*4+4)/(na*2-2))*2;for(var pos=size-7;ap.length<na;pos-=step)ap.splice(1,0,pos)}
+ ap.forEach(function(ax,i){ap.forEach(function(ay,j){if((i==0&&j==0)||(i==0&&j==na-1)||(i==na-1&&j==0))return;for(var dy=-2;dy<=2;dy++)for(var dx=-2;dx<=2;dx++)setF(ax+dx,ay+dy,Math.max(Math.abs(dx),Math.abs(dy))!=1)})});
+ function fmt(mask){var d=(0<<3)|mask,r=d;for(var i=0;i<10;i++)r=(r<<1)^((r>>>9)*0x537);var bt=((d<<10)|r)^0x5412;
+  function g(i){return((bt>>>i)&1)!=0}
+  for(var i=0;i<=5;i++)setF(8,i,g(i));setF(8,7,g(6));setF(8,8,g(7));setF(7,8,g(8));for(var i=9;i<15;i++)setF(14-i,8,g(i));
+  for(var i=0;i<8;i++)setF(size-1-i,8,g(i));for(var i=8;i<15;i++)setF(8,size-15+i,g(i));setF(8,size-8,true)}
+ fmt(0);
+ if(ver>=7){var r=ver;for(var i=0;i<12;i++)r=(r<<1)^((r>>>11)*0x1F25);var vb=(ver<<12)|r;for(var i=0;i<18;i++){var bit=((vb>>>i)&1)!=0,a=size-11+i%3,b2=Math.floor(i/3);setF(a,b2,bit);setF(b2,a,bit)}}
+ var idx=0;for(var right=size-1;right>=1;right-=2){if(right==6)right=5;for(var vert=0;vert<size;vert++)for(var j=0;j<2;j++){var x=right-j,up=((right+1)&2)==0,y=up?size-1-vert:vert;if(!F[y][x]&&idx<out.length*8){M[y][x]=((out[idx>>>3]>>>(7-(idx&7)))&1)!=0;idx++}}}
+ var masks=[function(x,y){return(x+y)%2==0},function(x,y){return y%2==0},function(x,y){return x%3==0},function(x,y){return(x+y)%3==0},function(x,y){return(Math.floor(x/3)+Math.floor(y/2))%2==0},function(x,y){return x*y%2+x*y%3==0},function(x,y){return(x*y%2+x*y%3)%2==0},function(x,y){return((x+y)%2+x*y%3)%2==0}];
+ function applyMask(m){for(var y=0;y<size;y++)for(var x=0;x<size;x++)if(!F[y][x]&&masks[m](x,y))M[y][x]=!M[y][x]}
+ function pen(){var s=0,i,j;
+  for(var t=0;t<2;t++){for(i=0;i<size;i++){var run=1;for(j=1;j<size;j++){var a=t?M[j][i]:M[i][j],p=t?M[j-1][i]:M[i][j-1];if(a==p){run++;if(run==5)s+=3;else if(run>5)s++}else run=1}}}
+  for(i=0;i<size-1;i++)for(j=0;j<size-1;j++){var c=M[i][j];if(c==M[i][j+1]&&c==M[i+1][j]&&c==M[i+1][j+1])s+=3}
+  var dark=0;for(i=0;i<size;i++)for(j=0;j<size;j++)if(M[i][j])dark++;s+=Math.floor(Math.abs(dark*20-size*size*10)/(size*size))*10;return s}
+ var best=0,bp=1e9;for(var m=0;m<8;m++){applyMask(m);fmt(m);var p=pen();if(p<bp){bp=p;best=m}applyMask(m)}
+ applyMask(best);fmt(best);return M}
+
+const D={qrB:['QR','QR','QR'],qrT:['QR code','کد QR','QR-код'],qrD:['Scan with a phone camera, or share the image — Telegram offers to add the proxy. Anyone with this picture can use the proxy.','با دوربین گوشی اسکن کن یا عکسش رو بفرست — تلگرام پیشنهاد افزودن پروکسی می‌ده. هرکی این عکس رو داشته باشه می‌تونه از پروکسی استفاده کنه.','Отсканируйте камерой или отправьте картинку — Telegram предложит добавить прокси. Любой, у кого есть картинка, может пользоваться прокси.'],qrDl:['Download PNG','دانلود PNG','Скачать PNG'],qrCp:['Copy link','کپی لینک','Копировать ссылку'],qrBig:['Link too long for a QR code.','لینک برای QR خیلی بلنده.','Ссылка слишком длинная для QR.']};
+const ix={en:0,fa:1,ru:2};for(const k in D)for(const l in ix)I[l][k]=D[k][ix[l]];
+window.qrM=id=>{const p=P.find(x=>x.id==id);if(!p)return;const m=qrMatrix(p.enter);if(!m){toast(t('qrBig'));return}
+ modal(`<h3>▦ ${t('qrT')} · ${esc(p.name)}</h3><div style="text-align:center"><canvas id="qc" style="width:100%;max-width:300px;border-radius:14px;image-rendering:pixelated"></canvas></div><p class="hint">${t('qrD')}</p><div class="acts"><button class="btn s" onclick="qrDl('${id}')">⬇️ ${t('qrDl')}</button><button class="btn s" onclick="cp(P.find(x=>x.id=='${id}').enter)">📋 ${t('qrCp')}</button></div>`);
+ const c=$('#qc'),n=m.length,s=10,pad=4,w=(n+pad*2)*s;c.width=c.height=w;const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,w,w);g.fillStyle='#000';for(let y=0;y<n;y++)for(let x=0;x<n;x++)if(m[y][x])g.fillRect((x+pad)*s,(y+pad)*s,s,s)};
+window.qrDl=id=>{const c=$('#qc'),p=P.find(x=>x.id==id);c.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='proxy-'+(p?p.name:id).replace(/[^\w-]+/g,'_')+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4e3)})};
+const u1=R.use;window.rUse=R.use=async function(){await u1();document.querySelectorAll('.pc').forEach(c=>{const id=c.dataset.id,a=c.querySelector('.ag');if(id&&a&&!a.querySelector('.qrb'))a.insertAdjacentHTML('beforeend',`<button class="ab qrb" onclick="qrM('${id}')"><i>▦</i><b>${t('qrB')}</b></button>`)})};
+})()}catch(e){console.error('qr module',e)}
+</script>
+<script>
+/* ---------- 7.9: proxy settings, personal bot, new guide + searchable FAQ, small speed-ups ---------- */
+try{(()=>{
+const D={
+setB:[`Settings`,`تنظیمات`,`Настройки`],
+setT:[`Proxy settings`,`تنظیمات پروکسی`,`Настройки прокси`],
+setOld:[`This proxy runs an older version. Press Update first — limits are only enforced by the latest version.`,`این پروکسی نسخه‌ی قدیمی دارد. اول «به‌روزرسانی» را بزن — محدودیت‌ها فقط در آخرین نسخه اعمال می‌شوند.`,`Этот прокси устарел. Сначала нажмите «Обновить» — лимиты работают только в последней версии.`],
+devL:[`Max devices at the same time`,`حداکثر دستگاه هم‌زمان`,`Макс. устройств одновременно`],
+devH:[`Counts different IP addresses connected at once. Empty = unlimited. A soft limit: it is counted per running worker instance.`,`آی‌پی‌های متفاوتِ هم‌زمان را می‌شمارد. خالی = نامحدود. محدودیت نرم است: برای هر نمونه‌ی در حال اجرای ورکر شمرده می‌شود.`,`Считает разные IP-адреса одновременно. Пусто = без лимита. Мягкий лимит: считается по каждому запущенному экземпляру воркера.`],
+capL:[`Daily traffic cap (GB)`,`سقف ترافیک روزانه (GB)`,`Дневной лимит трафика (ГБ)`],
+capH:[`When reached, new connections are refused until the next day (UTC) or until you raise it, and you get an alert. Usage is reported every few minutes, so it can overshoot a little.`,`با رسیدن به سقف، اتصال‌های تازه تا روز بعد (UTC) یا تا بالا بردن سقف رد می‌شوند و هشدار می‌گیری. مصرف هر چند دقیقه گزارش می‌شود، پس کمی ممکن است بیشتر شود.`,`При достижении новые подключения отклоняются до следующего дня (UTC) или пока вы не повысите лимит; придёт уведомление. Расход сообщается раз в несколько минут, возможен небольшой перерасход.`],
+expL:[`Expiry date`,`تاریخ انقضا`,`Дата окончания`],
+expH:[`After this day the proxy stops accepting new connections. Clear the field to remove it.`,`بعد از این روز پروکسی اتصال تازه نمی‌پذیرد. برای حذف، خالی بگذار.`,`После этой даты прокси не принимает новые подключения. Очистите поле, чтобы убрать.`],
+ntL:[`Note (only you see it)`,`یادداشت (فقط خودت می‌بینی)`,`Заметка (видна только вам)`],
+setApp:[`Changes reach the proxy within about 5 minutes.`,`تغییرات حدود ۵ دقیقه بعد به پروکسی می‌رسند.`,`Изменения доходят до прокси примерно за 5 минут.`],
+setOk:[`Settings saved`,`تنظیمات ذخیره شد`,`Настройки сохранены`],
+ubT:[`Personal bot`,`بات شخصی`,`Личный бот`],
+ubD:[`Manage your proxies from your own Telegram bot, protected by a password. Create a bot with @BotFather, paste its token here and choose a password.`,`پروکسی‌هایت را از بات تلگرام خودت و با رمز عبور مدیریت کن. با @BotFather یک بات بساز، توکنش را اینجا بگذار و یک رمز انتخاب کن.`,`Управляйте прокси из собственного Telegram-бота под паролем. Создайте бота в @BotFather, вставьте токен и задайте пароль.`],
+ubOn:[`active`,`فعال`,`активен`],
+ubSess:[`Signed-in chats`,`چت‌های وارد‌شده`,`Вошедшие чаты`],
+ubAdd:[`Create personal bot`,`ساخت بات شخصی`,`Создать личного бота`],
+ubOpen:[`Open bot`,`باز کردن بات`,`Открыть бота`],
+ubDel:[`Remove`,`حذف`,`Удалить`],
+ubPw2:[`Change password`,`تغییر رمز`,`Сменить пароль`],
+ubOut:[`Sign out everywhere`,`خروج از همه‌جا`,`Выйти везде`],
+ubTokPh:[`Bot token from @BotFather`,`توکن بات از @BotFather`,`Токен бота из @BotFather`],
+ubPwPh:[`Password (8–64 characters)`,`رمز عبور (۸ تا ۶۴ نویسه)`,`Пароль (8–64 символа)`],
+ubNew:[`New password (8–64 characters)`,`رمز تازه (۸ تا ۶۴ نویسه)`,`Новый пароль (8–64 символа)`],
+ubS1:[`Open @BotFather → /newbot → pick a name.`,`@BotFather را باز کن ← /newbot ← یک نام انتخاب کن.`,`Откройте @BotFather → /newbot → выберите имя.`],
+ubS2:[`Copy the token it gives you and paste it below.`,`توکنی که می‌دهد را کپی کن و پایین بگذار.`,`Скопируйте выданный токен и вставьте ниже.`],
+ubS3:[`Choose a password. Send it to your bot to sign in; sign-in lasts 12 hours.`,`یک رمز انتخاب کن. برای ورود آن را به باتت بفرست؛ ورود ۱۲ ساعت اعتبار دارد.`,`Придумайте пароль. Отправьте его боту для входа; вход действует 12 часов.`],
+ubSafe:[`The token is stored encrypted and the password only as a salted hash. After 5 wrong tries the bot locks for 15 minutes and you get an alert. If the token ever leaks, revoke it in @BotFather.`,`توکن رمزگذاری‌شده ذخیره می‌شود و رمز فقط به‌صورت هش نمک‌دار. بعد از ۵ تلاش اشتباه بات ۱۵ دقیقه قفل می‌شود و هشدار می‌گیری. اگر توکن لو رفت، در @BotFather باطلش کن.`,`Токен хранится в зашифрованном виде, пароль — только как хеш с солью. После 5 неверных попыток бот блокируется на 15 минут, вам приходит уведомление. Если токен утёк, отзовите его в @BotFather.`],
+ubDone:[`Personal bot is ready. Open it and send your password.`,`بات شخصی آماده است. بازش کن و رمزت را بفرست.`,`Личный бот готов. Откройте его и отправьте пароль.`],
+ubGone:[`Personal bot removed`,`بات شخصی حذف شد`,`Личный бот удалён`],
+ubAsk:[`Remove the personal bot?`,`بات شخصی حذف شود؟`,`Удалить личного бота?`],
+e_ub_token:[`That token is not valid, is already in use, or is the main bot's token.`,`این توکن معتبر نیست، قبلاً استفاده شده یا توکن بات اصلی است.`,`Токен недействителен, уже используется или это токен основного бота.`],
+e_ub_pw:[`Password must be 8–64 characters.`,`رمز باید ۸ تا ۶۴ نویسه باشد.`,`Пароль должен быть 8–64 символа.`],
+e_ub_taken:[`This bot already belongs to another user.`,`این بات مال کاربر دیگری است.`,`Этот бот принадлежит другому пользователю.`],
+e_ub_hook:[`Telegram refused the webhook. Check the token and try again.`,`تلگرام وبهوک را قبول نکرد. توکن را بررسی کن و دوباره امتحان کن.`,`Telegram отклонил вебхук. Проверьте токен и повторите.`],
+e_slow:[`Please wait a few seconds and try again.`,`چند ثانیه صبر کن و دوباره امتحان کن.`,`Подождите несколько секунд и повторите.`],
+gHero:[`Everything you need, in two minutes`,`هرچه لازم داری، در دو دقیقه`,`Всё нужное за две минуты`],
+gHeroD:[`Create a proxy, add it to Telegram, then tune it. Tap a topic below or search the questions.`,`یک پروکسی بساز، به تلگرام اضافه‌اش کن و بعد تنظیمش کن. روی یک موضوع بزن یا در سوال‌ها جست‌وجو کن.`,`Создайте прокси, добавьте в Telegram и настройте. Выберите тему ниже или найдите вопрос.`],
+gFeat:[`What you can do`,`چه کارهایی می‌توانی بکنی`,`Что можно делать`],
+f1:[`Locations`,`مکان‌ها`,`Локации`],f1d:[`Pick Smart, Netherlands or UK for each proxy.`,`برای هر پروکسی هوشمند، هلند یا انگلیس را انتخاب کن.`,`Выберите Smart, Нидерланды или Великобританию.`],
+f2:[`Limits`,`محدودیت‌ها`,`Лимиты`],f2d:[`Devices, daily GB cap and expiry date per proxy.`,`دستگاه، سقف روزانه و تاریخ انقضا برای هر پروکسی.`,`Устройства, дневной лимит и срок для каждого прокси.`],
+f3:[`Share`,`اشتراک‌گذاری`,`Поделиться`],f3d:[`Give friends a name (and password) — no Cloudflare account needed.`,`به دوستانت یک نام (و رمز) بده — حساب کلودفلر لازم نیست.`,`Дайте друзьям имя (и пароль) — аккаунт Cloudflare не нужен.`],
+f4:[`QR code`,`کد QR`,`QR-код`],f4d:[`Scan or send a picture instead of a link.`,`به‌جای لینک، اسکن کن یا عکس بفرست.`,`Сканируйте или отправьте картинку вместо ссылки.`],
+f5:[`Personal bot`,`بات شخصی`,`Личный бот`],f5d:[`Manage your proxies from your own password-protected bot.`,`پروکسی‌هایت را از بات خودت با رمز مدیریت کن.`,`Управляйте из своего бота под паролем.`],
+f6:[`Ping Doctor`,`دکتر پینگ`,`Доктор пинга`],f6d:[`Measure how fast a proxy reaches Telegram.`,`بسنج پروکسی چقدر سریع به تلگرام می‌رسد.`,`Измерьте, как быстро прокси достигает Telegram.`],
+f7:[`Alerts`,`هشدارها`,`Уведомления`],f7d:[`Down, quota and security alerts in the bot.`,`هشدار قطعی، سهمیه و امنیت در بات.`,`Оповещения о сбоях, квоте и безопасности.`],
+f8:[`Backup`,`پشتیبان`,`Резервная копия`],f8d:[`Export and restore everything.`,`خروجی و بازیابی همه‌چیز.`,`Экспорт и восстановление всего.`],
+gQ:[`Search the questions…`,`جست‌وجو در سوال‌ها…`,`Поиск по вопросам…`],
+gNo:[`Nothing found. Try another word or ask in Support.`,`چیزی پیدا نشد. کلمه‌ی دیگری امتحان کن یا از «پشتیبانی» بپرس.`,`Ничего не найдено. Попробуйте другое слово или спросите в поддержке.`],
+gcAll:[`All`,`همه`,`Все`],gcS:[`Start`,`شروع`,`Начало`],gcP:[`Speed`,`سرعت`,`Скорость`],gcL:[`Limits`,`محدودیت`,`Лимиты`],gcB:[`Bots`,`بات‌ها`,`Боты`],gcX:[`Safety`,`امنیت`,`Безопасность`],
+q5:[`The link does not open in Telegram. What now?`,`لینک در تلگرام باز نمی‌شود. چه کنم؟`,`Ссылка не открывается в Telegram. Что делать?`],
+a5:[`Update Telegram to the latest version, then tap the link again or use the QR code. You can also copy the link and paste it into any chat, then tap it there.`,`تلگرام را به آخرین نسخه به‌روز کن و دوباره روی لینک بزن یا از کد QR استفاده کن. می‌توانی لینک را کپی کنی، در یک چت بگذاری و از همان‌جا بزنی.`,`Обновите Telegram до последней версии и нажмите ссылку снова либо используйте QR-код. Можно скопировать ссылку, вставить в любой чат и нажать там.`],
+q6:[`Why is it slow, and how do I improve it?`,`چرا کند است و چطور بهترش کنم؟`,`Почему медленно и как улучшить?`],
+a6:[`Speed depends mostly on your internet provider's route to Cloudflare and on the distance to Telegram, and nobody can promise a number. Use Ping Doctor, try another location (Smart, Netherlands, UK), and keep the proxy updated. Make two or three proxies and keep the one that is fastest for you.`,`سرعت بیشتر به مسیر اینترنت تو تا کلودفلر و فاصله تا تلگرام بستگی دارد و هیچ‌کس نمی‌تواند عددی تضمین کند. از «دکتر پینگ» استفاده کن، مکان دیگری امتحان کن (هوشمند، هلند، انگلیس) و پروکسی را به‌روز نگه دار. دو سه پروکسی بساز و سریع‌ترین را نگه دار.`,`Скорость зависит в основном от маршрута вашего провайдера до Cloudflare и расстояния до Telegram; гарантировать цифры нельзя. Используйте «Доктор пинга», попробуйте другую локацию и обновляйте прокси. Создайте два-три прокси и оставьте самый быстрый.`],
+q7:[`Do I need to update my proxies?`,`باید پروکسی‌ها را به‌روز کنم؟`,`Нужно ли обновлять прокси?`],
+a7:[`When a card shows an update badge, press Update. New features such as limits only work after the update. Your link and secret stay the same.`,`وقتی کارت نشان «به‌روزرسانی» دارد، آن را بزن. قابلیت‌های تازه مثل محدودیت‌ها فقط بعد از به‌روزرسانی کار می‌کنند. لینک و رمز تغییر نمی‌کنند.`,`Если на карточке есть значок обновления, нажмите «Обновить». Новые функции, например лимиты, работают только после обновления. Ссылка и секрет не меняются.`],
+q8:[`How do I limit devices or traffic?`,`چطور دستگاه یا ترافیک را محدود کنم؟`,`Как ограничить устройства или трафик?`],
+a8:[`Open a proxy's Settings: set the maximum number of devices, a daily GB cap and an expiry date. The proxy picks them up within about 5 minutes. These are practical limits, not a billing system: usage is reported in batches and devices are counted per running instance.`,`در «تنظیمات» هر پروکسی حداکثر دستگاه، سقف روزانه‌ی GB و تاریخ انقضا را بگذار. پروکسی حدود ۵ دقیقه بعد آن‌ها را می‌گیرد. این‌ها محدودیت کاربردی‌اند نه سیستم صورت‌حساب: مصرف دسته‌ای گزارش می‌شود و دستگاه‌ها به ازای هر نمونه‌ی در حال اجرا شمرده می‌شوند.`,`В настройках прокси задайте макс. число устройств, дневной лимит в ГБ и срок. Прокси применит их примерно за 5 минут. Это практичные ограничения, а не биллинг: расход приходит пакетами, устройства считаются по каждому экземпляру.`],
+q9:[`What happens when the daily cap is reached?`,`وقتی به سقف روزانه برسد چه می‌شود؟`,`Что будет при достижении дневного лимита?`],
+a9:[`New connections are refused (connections already open may continue until they close) and you get an alert in the bot. It works again from the next UTC day, or right after you raise the cap.`,`اتصال‌های تازه رد می‌شوند (اتصال‌های باز ممکن است تا بسته‌شدن ادامه دهند) و در بات هشدار می‌گیری. از روز بعد (UTC) یا بلافاصله بعد از بالا بردن سقف دوباره کار می‌کند.`,`Новые подключения отклоняются (уже открытые могут работать до закрытия), в боте приходит уведомление. Со следующего дня (UTC) или сразу после повышения лимита всё работает снова.`],
+q10:[`What is the personal bot and is it safe?`,`بات شخصی چیست و امن است؟`,`Что такое личный бот и безопасен ли он?`],
+a10:[`It is your own Telegram bot (made with @BotFather) that shows your proxies and lets you change limits. It only answers after the correct password. The token is stored encrypted, the password as a salted hash, 5 wrong tries lock it for 15 minutes, and you can remove it any time. Do not reuse a password from elsewhere.`,`باتِ تلگرام خودت است (با @BotFather) که پروکسی‌هایت را نشان می‌دهد و اجازه‌ی تغییر محدودیت‌ها را می‌دهد. فقط بعد از رمز درست جواب می‌دهد. توکن رمزگذاری‌شده، رمز به‌صورت هش نمک‌دار ذخیره می‌شود، ۵ تلاش اشتباه ۱۵ دقیقه قفلش می‌کند و هر وقت خواستی حذفش کن. رمزی که جای دیگر داری را استفاده نکن.`,`Это ваш собственный бот (из @BotFather), показывающий прокси и позволяющий менять лимиты. Отвечает только после верного пароля. Токен хранится зашифрованным, пароль — хешем с солью, 5 ошибок блокируют бот на 15 минут, удалить можно в любой момент. Не используйте пароль от других сервисов.`],
+q11:[`I forgot the personal bot password.`,`رمز بات شخصی را فراموش کردم.`,`Я забыл пароль личного бота.`],
+a11:[`Panel → Me → Personal bot → Change password. This also signs out every chat.`,`پنل ← من ← بات شخصی ← تغییر رمز. این کار همه‌ی چت‌ها را هم خارج می‌کند.`,`Панель → Профиль → Личный бот → Сменить пароль. Это также завершает все сессии.`],
+q12:[`Can the proxy read my messages?`,`پروکسی می‌تواند پیام‌هایم را بخواند؟`,`Может ли прокси читать мои сообщения?`],
+a12:[`No. It only relays Telegram's own encrypted traffic. It can see that a connection exists and how much data passes, not the content of your chats. Secret chats are end-to-end encrypted on top of that.`,`نه. فقط ترافیک رمزنگاری‌شده‌ی خود تلگرام را عبور می‌دهد. وجود اتصال و حجم داده را می‌بیند، نه محتوای چت‌هایت را. چت‌های مخفی علاوه بر این سرتاسری رمز می‌شوند.`,`Нет. Он лишь передаёт зашифрованный трафик самого Telegram. Видно, что есть соединение и сколько данных, но не содержимое чатов. Секретные чаты дополнительно шифруются сквозным образом.`],
+q13:[`Is it really free?`,`واقعاً رایگان است؟`,`Это правда бесплатно?`],
+a13:[`It runs on the free Cloudflare plan, which allows about 100,000 requests per day per Cloudflare account. A few personal proxies fit comfortably; very heavy use can reach that limit, and then it resets the next day.`,`روی طرح رایگان کلودفلر اجرا می‌شود که حدود ۱۰۰٬۰۰۰ درخواست در روز برای هر حساب کلودفلر می‌دهد. چند پروکسی شخصی راحت جا می‌شود؛ مصرف خیلی سنگین ممکن است به این سقف برسد و روز بعد صفر می‌شود.`,`Работает на бесплатном тарифе Cloudflare: около 100 000 запросов в сутки на аккаунт. Нескольким личным прокси хватает; при очень большой нагрузке лимит можно исчерпать, он сбрасывается на следующий день.`],
+q14:[`How do I share a proxy with a friend?`,`چطور پروکسی را به دوست بدهم؟`,`Как поделиться прокси с другом?`],
+a14:[`Use Share on the proxy card: choose a short name and, if you like, a password. Your friend sends that name to the bot and gets the link — no Cloudflare account needed. You can also send the QR code.`,`در کارت پروکسی «اشتراک‌گذاری» را بزن: یک نام کوتاه و اگر خواستی رمز بگذار. دوستت آن نام را به بات می‌فرستد و لینک را می‌گیرد — حساب کلودفلر لازم نیست. کد QR را هم می‌توانی بفرستی.`,`Нажмите «Поделиться» на карточке: выберите короткое имя и, при желании, пароль. Друг отправляет имя боту и получает ссылку — аккаунт Cloudflare не нужен. Можно отправить и QR-код.`],
+q15:[`The proxy suddenly stopped working.`,`پروکسی ناگهان کار نکرد.`,`Прокси вдруг перестал работать.`],
+a15:[`Check the card: a red dot means it did not answer; open Uptime for the history. Then check Settings — a daily cap or expiry date may have paused it. If it was never paused, press Update, or create a second proxy in another location.`,`کارت را ببین: نقطه‌ی قرمز یعنی جواب نداده؛ تاریخچه را در «آپ‌تایم» ببین. بعد «تنظیمات» را چک کن — ممکن است سقف روزانه یا تاریخ انقضا متوقفش کرده باشد. اگر نبود، «به‌روزرسانی» را بزن یا پروکسی دوم را در مکان دیگری بساز.`,`Посмотрите карточку: красная точка — прокси не отвечает; история в «Аптайме». Затем проверьте «Настройки»: дневной лимит или срок могли его остановить. Если нет — нажмите «Обновить» или создайте второй прокси в другой локации.`]
+};
+const ix={en:0,fa:1,ru:2};for(const k in D)for(const l in ix)I[l][k]=D[k][ix[l]];
+const esc2=x=>esc(String(x??''));
+
+/* ----- per-proxy settings ----- */
+const gb=mb=>mb?Math.round(mb/1024*100)/100:'';
+window.setM=id=>{const p=P.find(x=>x.id==id);if(!p)return;const s=p.set||{dv:0,cap:0,exp:0,note:''};
+ modal(`<h3>⚙️ ${t('setT')} · ${esc(p.name)}</h3>${p.ver!==BUNDLE?`<p class="hint" style="color:var(--bad)">${t('setOld')}</p>`:''}
+ <label class="hint">👥 ${t('devL')}</label><input id="s_dv" type="number" inputmode="numeric" min="0" max="500" value="${s.dv||''}" placeholder="∞"><p class="hint">${t('devH')}</p>
+ <label class="hint">📦 ${t('capL')}</label><input id="s_cap" type="number" inputmode="decimal" min="0" step="0.5" value="${gb(s.cap)}" placeholder="∞"><p class="hint">${t('capH')}</p>
+ <label class="hint">⏳ ${t('expL')}</label><input id="s_ex" type="date" value="${s.exp?new Date(s.exp).toISOString().slice(0,10):''}"><p class="hint">${t('expH')}</p>
+ <label class="hint">📝 ${t('ntL')}</label><input id="s_nt" maxlength="40" value="${esc(s.note||'')}">
+ <button class="btn p" onclick="setSave('${id}')">${t('save')}</button><p class="hint">${t('setApp')}</p>`)};
+window.setSave=id=>go(async()=>{const p=P.find(x=>x.id==id),d=$('#s_ex').value,cap=parseFloat($('#s_cap').value)||0;
+ const r=await api('pset',{id,dv:parseInt($('#s_dv').value)||0,cap:Math.round(cap*1024),exp:d?new Date(d+'T23:59:59').getTime():0,note:$('#s_nt').value});
+ p.set=r.set;closeM();toast(t('setOk'));rUse()});
+const fl=p=>{const s=p.set;if(!s||!(s.dv||s.cap||s.exp||s.note))return'';const a=[];if(s.dv)a.push('👥 '+s.dv);if(s.cap)a.push('📦 '+gb(s.cap)+' GB');if(s.exp)a.push('⏳ '+new Date(s.exp).toLocaleDateString(loc[LG]));if(s.note)a.push('📝 '+esc(s.note));return`<span class="tag">${a.join(' · ')}</span>`};
+const u9=R.use;window.rUse=R.use=async function(){await u9();document.querySelectorAll('.pc').forEach(c=>{const id=c.dataset.id,p=P.find(x=>x.id==id),a=c.querySelector('.ag');if(!p)return;
+ if(a&&!a.querySelector('.setb'))a.insertAdjacentHTML('beforeend',`<button class="ab setb" onclick="setM('${id}')"><i>⚙️</i><b>${t('setB')}</b></button>`);
+ const s=c.querySelector('.seen');if(s&&!s.querySelector('.lim')){const h=fl(p);if(h)s.insertAdjacentHTML('afterbegin',h.replace('class="tag"','class="tag lim"'))}})};
+/* debounce the search box so typing stays smooth with many proxies */
+const sf=window.setF;let stm;window.setF=(k,v)=>{if(k=='q'){clearTimeout(stm);stm=setTimeout(()=>sf(k,v),120)}else sf(k,v)};
+
+/* ----- personal bot ----- */
+async function ubCard(){let i;try{i=await api('ubot_info')}catch{return}const v=$('#view');if(!v||$('#ubc'))return;
+ v.insertAdjacentHTML('beforeend',`<div class="card" id="ubc"><h3>🤖 ${t('ubT')}</h3><p class="hint">${t('ubD')}</p>${i.on?`<div class="row"><span>@${esc(i.name)}</span><span style="color:var(--ok)">● ${t('ubOn')}</span></div><div class="row"><span>${t('ubSess')}</span><span>${i.sessions}</span></div><div class="acts"><button class="btn s" onclick="openLk('https://t.me/${esc(i.name)}')">💬 ${t('ubOpen')}</button><button class="btn s" onclick="ubPwM()">🔑 ${t('ubPw2')}</button><button class="btn s" onclick="ubOut()">🚪 ${t('ubOut')}</button><button class="btn s" onclick="ubDel()">🗑 ${t('ubDel')}</button></div>`:`<button class="btn p" onclick="ubAddM()">➕ ${t('ubAdd')}</button>`}</div>`)}
+const m9=R.me;R.me=window.rMe=async function(){await m9();await ubCard()};
+window.ubAddM=()=>modal(`<h3>🤖 ${t('ubAdd')}</h3><ol class="st"><li>${t('ubS1')}</li><li>${t('ubS2')}</li><li>${t('ubS3')}</li></ol>
+ <input class="l" id="ub_t" type="password" autocomplete="off" placeholder="${t('ubTokPh')}"><input id="ub_p" type="password" autocomplete="new-password" minlength="8" maxlength="64" placeholder="${t('ubPwPh')}">
+ <button class="btn p" onclick="ubSave()">${t('save')}</button><p class="hint">${t('ubSafe')}</p>`);
+window.ubSave=()=>go(async()=>{await api('ubot_add',{token:$('#ub_t').value.trim(),password:$('#ub_p').value});closeM();toast(t('ubDone'));R.me()});
+window.ubPwM=()=>modal(`<h3>🔑 ${t('ubPw2')}</h3><input id="ub_p" type="password" autocomplete="new-password" minlength="8" maxlength="64" placeholder="${t('ubNew')}"><button class="btn p" onclick="go(async()=>{await api('ubot_kick',{password:$('#ub_p').value});closeM();toast(t('doneT'));R.me()})">${t('save')}</button>`);
+window.ubOut=()=>go(async()=>{await api('ubot_kick',{});toast(t('doneT'));R.me()});
+window.ubDel=()=>{if(!confirm(t('ubAsk')))return;go(async()=>{await api('ubot_del',{});toast(t('ubGone'));R.me()})};
+
+/* ----- guide + searchable FAQ ----- */
+const FAQS=[['s','q1','a1'],['s','q2','a2'],['s','q3','a3'],['s','q4','a4'],['s','q5','a5'],['p','q6','a6'],['p','q7','a7'],['l','q8','a8'],['l','q9','a9'],['b','q10','a10'],['b','q11','a11'],['x','q12','a12'],['x','q13','a13'],['s','q14','a14'],['p','q15','a15']];
+const GCS=[['all','gcAll'],['s','gcS'],['p','gcP'],['l','gcL'],['b','gcB'],['x','gcX']];let GC='all',GQ='';
+const faqHtml=()=>{const q=GQ.trim().toLowerCase(),L=FAQS.filter(x=>(GC=='all'||x[0]==GC)&&(!q||(t(x[1])+' '+t(x[2])).toLowerCase().includes(q)));
+ return L.length?L.map(x=>`<details><summary>${t(x[1])}</summary><p>${t(x[2])}</p></details>`).join(''):`<p class="hint" style="text-align:center;padding:14px 0">${t('gNo')}</p>`};
+window.gSet=(k,v)=>{if(k=='c'){GC=v;document.querySelectorAll('#gc .pill').forEach(e=>e.classList.toggle('on',e.dataset.c==GC))}else GQ=v;const e=$('#fl');if(e)e.innerHTML=faqHtml()};
+const rG9=async function(){GC='all';GQ='';
+ view(`<div class="card gh"><h3>✨ ${t('gHero')}</h3><p class="hint" style="margin:0">${t('gHeroD')}</p></div>
+ <div class="card"><h3>🚀 ${t('gT')}</h3><ol class="st"><li>${t('g1')}</li><li>${t('g2')}</li><li>${t('g3')}</li><li>${t('g4')}</li></ol></div>
+ <div class="card"><h3>🧭 ${t('gFeat')}</h3><div class="fg">${[1,2,3,4,5,6,7,8].map(i=>`<div class="ft"><b>${['📍','⚙️','🤝','▦','🤖','⚡','🔔','💾'][i-1]} ${t('f'+i)}</b><small>${t('f'+i+'d')}</small></div>`).join('')}</div></div>
+ <div class="card"><h3>${t('fq')}</h3><input id="gq" type="search" placeholder="${t('gQ')}" oninput="gSet('q',this.value)"><div class="tg" id="gc" style="margin:10px 0 4px">${GCS.map(c=>`<span class="pill ${c[0]=='all'?'on':''}" data-c="${c[0]}" onclick="gSet('c','${c[0]}')">${t(c[1])}</span>`).join('')}</div><div id="fl">${faqHtml()}</div></div>`+secCard()+dlCard())};
+window.rGuide=R.guide=rG9;
+
+/* ----- look & feel: lighter rendering for long lists, nicer accordion, feature tiles ----- */
+const st=document.createElement('style');st.textContent=`.pc{content-visibility:auto;contain-intrinsic-size:auto 280px}
+summary{list-style:none;display:flex;justify-content:space-between;align-items:center;gap:10px}summary::-webkit-details-marker{display:none}summary:after{content:'⌄';font-size:18px;color:var(--m);transition:transform .2s}details[open]>summary:after{transform:rotate(180deg)}
+details[open]{background:linear-gradient(180deg,rgba(255,255,255,.03),transparent);border-radius:12px;padding-inline:10px}
+.gh{background:linear-gradient(135deg,rgba(20,184,166,.18),rgba(59,130,246,.16));border-color:transparent}
+.fg{display:grid;grid-template-columns:1fr 1fr;gap:10px}.ft{border:1px solid var(--bd);border-radius:16px;padding:12px;background:rgba(255,255,255,.03)}.ft b{display:block;font-size:13.5px;margin-bottom:4px}.ft small{color:var(--m);line-height:1.6;font-size:12px}
+input[type=search]{-webkit-appearance:none}label.hint{display:block;margin:12px 2px 4px}.btn:active,.ab:active,.pill:active{transform:scale(.97)}`;document.head.appendChild(st);
+})()}catch(e){console.error('7.9 module',e)}
 </script>
 </body></html>
