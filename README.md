@@ -9,11 +9,32 @@ No VPS, no server to maintain, nothing to install.
 
 **English** · [فارسی](README.fa.md)
 
+[![Version](https://img.shields.io/github/v/release/bzgzCode/bzgz-proxy?color=7c3aed&label=release)](https://github.com/bzgzCode/bzgz-proxy/releases)
+[![License](https://img.shields.io/badge/license-MIT-14b8a6)](LICENSE)
+[![Cloudflare](https://img.shields.io/badge/Cloudflare-Workers%20%2B%20D1-F38020?logo=cloudflare&logoColor=white)](https://workers.cloudflare.com)
+[![Telegram](https://img.shields.io/badge/Telegram-@BzgzCode-26A5E4?logo=telegram&logoColor=white)](https://t.me/BzgzCode)
+[![Stars](https://img.shields.io/github/stars/bzgzCode/bzgz-proxy?style=flat&color=f59e0b)](https://github.com/bzgzCode/bzgz-proxy/stargazers)
+
 📢 Channel: [@BzgzCode](https://t.me/BzgzCode) · 🤖 Bot: [@ProxyBzgzBot](https://t.me/ProxyBzgzBot)
 
 </div>
 
 ---
+
+## ✨ What's new in 7.9
+
+- ⚙️ **Per-proxy limits** — max devices, daily GB cap, expiry date, note.
+- 🤖 **Personal bot** — manage your proxies from your own password-protected bot.
+- 📖 **New guide + searchable FAQ** in fa / en / ru, faster and prettier Mini App.
+
+Full list: [CHANGELOG](CHANGELOG.md).
+
+## 📱 Screenshots
+
+<p align="center">
+<img src="docs/shot-settings.png" width="260" alt="Proxy settings">&nbsp;&nbsp;
+<img src="docs/shot-guide.png" width="260" alt="Guide and FAQ">
+</p>
 
 ## What is it?
 
