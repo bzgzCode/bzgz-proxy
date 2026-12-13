@@ -27,38 +27,47 @@ No VPS, no server to maintain, nothing to install.
 - 📡 Phone ping also shows proxy→Telegram time per location and names the best one.
 - 📍 **Locations** button in the bot.
 
-## What came in 7.10
+<details>
+<summary>Earlier releases</summary>
+
+### 7.10
 
 - 📡 **Phone ping** in the panel: real timings from your phone to each proxy, with a plain verdict.
 - 🧭 **Why is ping high?** and 🆕 **What's new** buttons in the bot; calmer panel look and a legend for the buttons.
 - The proxy core is unchanged (see the note in the CHANGELOG).
 
-## What came in 7.9.3
+### 7.9.3
 
 - ☑ **Bulk delete** and 📜 a clear **log page** (filters, red errors) in the panel.
 - 🔤 **Vazirmatn font embedded** for Persian; the panel opens faster on repeat visits (ETag/304).
 - The proxy core is unchanged in these releases.
 
-## What came in 7.9.1
+### 7.9.1
 
 - 🔧 Owner **repair** for down proxies and a **full backup sent by the bot**.
 - ⚡ Core 6.5: adaptive hedged connect + measured open time on every card.
 - 🧩 Richer bot menu (usage, ping, personal bot, admin).
 
-## What came in 7.9
+### 7.9
 
 - ⚙️ **Per-proxy limits** — max devices, daily GB cap, expiry date, note.
 - 🤖 **Personal bot** — manage your proxies from your own password-protected bot.
 - 📖 **New guide + searchable FAQ** in fa / en / ru, faster and prettier Mini App.
+
+</details>
 
 Full list: [CHANGELOG](CHANGELOG.md).
 
 ## 📱 Screenshots
 
 <p align="center">
-<img src="docs/shot-settings.png" width="260" alt="Proxy settings">&nbsp;&nbsp;
-<img src="docs/shot-guide.png" width="260" alt="Guide and FAQ">
+<img src="docs/shot-usage.png" width="190" alt="Usage tab with select, log and phone ping">&nbsp;
+<img src="docs/shot-locations.png" width="190" alt="Grouped location picker">&nbsp;
+<img src="docs/shot-ping.png" width="190" alt="Phone ping">&nbsp;
+<img src="docs/shot-settings.png" width="190" alt="Proxy settings">&nbsp;
+<img src="docs/shot-guide.png" width="190" alt="Guide and FAQ">
 </p>
+<p align="center"><sub>Mini App in English; it also speaks Persian and Russian. Screenshots use demo data.</sub></p>
 
 ## What is it?
 
@@ -71,7 +80,9 @@ You can run your own copy of the bot (see [Quick start](#quick-start)) or use th
 | | Feature | Details |
 |---|---|---|
 | 🚀 | **One-tap proxies** | Create, rename, pause/resume, update, new link, delete. Several proxies per user (30 max). |
-| 🌍 | **13 server locations** | Smart, Automatic, 🇳🇱 🇩🇪 🇬🇧 🇫🇷 🇸🇪 🇦🇪 🇧🇭 🇮🇳 🇸🇬 🇯🇵 🇺🇸 — pick a fixed one or let it choose. |
+| 🌍 | **23 server locations** | Smart, Automatic, or a fixed place in Europe, the Middle East, Asia and the Americas — grouped picker, places near Telegram's main servers marked ⭐. |
+| 📡 | **Phone ping** | Measures from *your phone* to every proxy and shows the proxy→Telegram time per location, with a plain verdict. Real numbers, no estimates. |
+| ☑ | **Bulk delete + log page** | Select several proxies and delete them together; a readable log with red errors and filters. |
 | 🤝 | **Share by name** | A friend types a name (+ optional password) in the bot and uses your proxy without a token. 5 wrong tries → 15 min lock. |
 | 📊 | **Usage page** | Per-proxy usage on its own link, plus charts in the Mini App. |
 | ⚡ | **Ping Doctor + Auto-fix** | Splits the delay into *you → Cloudflare* and *Cloudflare → Telegram*, says which part hurts, and can test 5 locations and keep the fastest in one tap (needs your token for that run; never stored). |
@@ -111,12 +122,12 @@ The number Telegram shows as “ping” is the time to **set up a brand-new conn
 
 | What helps | How |
 |---|---|
-| **Core v6.2** | Dials Telegram ahead of time; answers the session HELLO locally; keeps two ready WebSocket lanes (opt out with `FASTBRIDGE=0` / `FASTDIAL=0`). |
+| **Core** | Dials Telegram ahead of time; answers the session HELLO locally; keeps two ready WebSocket lanes (opt out with `FASTBRIDGE=0` / `FASTDIAL=0`). |
 | **Location** | Try Smart, 🇳🇱, 🇩🇪 and compare with the in-panel ping test. |
 | **Several proxies + “Auto-switch proxies”** | Telegram picks the fastest one for you. |
 | **Fresh route** | Toggle airplane mode for 5 s, or switch Wi-Fi ↔ mobile data. |
 
-Most of the delay is your ISP's route to Cloudflare, which no proxy can change. Real-world results vary by operator and hour (typically 300–600 ms on mobile networks after updating).
+Most of the delay is your ISP's route to Cloudflare, which no proxy can change. Telegram's ping is roughly **five round trips in a row** to Cloudflare, so on a route of 240 ms it is about 1200 ms whatever the code does; the Worker itself adds only about 100–130 ms. A location only changes the shorter proxy→Telegram leg. Results vary a lot by operator, city and hour, so this project promises no fixed number: use **📡 Phone ping** in the panel to see your real route.
 
 ## Quick start
 
