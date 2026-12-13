@@ -21,7 +21,31 @@ No VPS, no server to maintain, nothing to install.
 
 ---
 
-## ✨ What's new in 7.9
+## ✨ What's new in 7.11
+
+- 📍 **12 more locations** (23 fixed + Smart), grouped picker, and a plain explanation of what a location changes.
+- 📡 Phone ping also shows proxy→Telegram time per location and names the best one.
+- 📍 **Locations** button in the bot.
+
+## What came in 7.10
+
+- 📡 **Phone ping** in the panel: real timings from your phone to each proxy, with a plain verdict.
+- 🧭 **Why is ping high?** and 🆕 **What's new** buttons in the bot; calmer panel look and a legend for the buttons.
+- The proxy core is unchanged (see the note in the CHANGELOG).
+
+## What came in 7.9.3
+
+- ☑ **Bulk delete** and 📜 a clear **log page** (filters, red errors) in the panel.
+- 🔤 **Vazirmatn font embedded** for Persian; the panel opens faster on repeat visits (ETag/304).
+- The proxy core is unchanged in these releases.
+
+## What came in 7.9.1
+
+- 🔧 Owner **repair** for down proxies and a **full backup sent by the bot**.
+- ⚡ Core 6.5: adaptive hedged connect + measured open time on every card.
+- 🧩 Richer bot menu (usage, ping, personal bot, admin).
+
+## What came in 7.9
 
 - ⚙️ **Per-proxy limits** — max devices, daily GB cap, expiry date, note.
 - 🤖 **Personal bot** — manage your proxies from your own password-protected bot.
@@ -56,6 +80,7 @@ You can run your own copy of the bot (see [Quick start](#quick-start)) or use th
 | 🎨 | **Dashboard** | Search, favorites, categories, dark/light theme, lite mode. |
 | ⚙️ | **Per-proxy limits** | Max devices, daily GB cap, expiry date and a note for each proxy. Enforced by the proxy within ~5 minutes (practical limits, not billing). |
 | 🤖 | **Personal bot** | Manage your proxies from your own Telegram bot behind a password (hashed, 12 h sessions, 5 tries → 15 min lock, token stored encrypted). |
+| 🔧 | **Repair + backup from the bot** | Owner: `/repair` re-checks down proxies and tells their owners what to do; `/backup` sends the data export, core and Mini App to your chat. |
 | 🩺 | **Owner tools** | System tab: bot health, announcements, maintenance mode, webhook repair, full backup/restore. |
 | 🆘 | **Emergency kit** | All your proxy links in one message to keep in Saved Messages. |
 | 🇮🇷 | **Country allow-list** | Optional “only Iran” (or any country list) per proxy. |

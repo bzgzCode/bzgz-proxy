@@ -1,5 +1,58 @@
 # Changelog
 
+## 7.11.0 (core v6.6 unchanged, bundle v15 — no proxy update needed)
+
+New
+- **12 more locations** (23 fixed ones plus Smart): Netherlands 2 (Azure), Germany 2, Italy, Switzerland, Spain, Poland, Finland, Qatar, Saudi Arabia, Hong Kong, South Korea and USA West. The picker is now grouped (Europe / Middle East / Asia / Americas) and marks the places near Telegram's main servers. A region that Cloudflare does not accept for an account is skipped by the existing deploy fallback, so the proxy is simply deployed without a hint.
+- **Phone ping** now also shows each proxy's location and its proxy→Telegram time (the part a location can really change) and, when proxies in two or more locations have been measured, names the best location so far.
+- Bot: **📍 Locations** button (plain explanation of what a location does and does not change, in fa / en / ru); **🆕 What's new** moved next to Help.
+
+Honest note: a location only changes the proxy→Telegram leg (about 100–130 ms of a typical ping). The phone→Cloudflare leg, which is most of it, depends on the user's network. The proxy core is unchanged.
+
+## 7.10.1
+
+- Removed the Cloudflare-IP guide (docs/PING.md, docs/PING.fa.md) and every mention of it. Nothing else changed.
+
+## 7.10.0 (core v6.6 unchanged, bundle v15 — no proxy update needed)
+
+New
+- **📡 Phone ping** (Usage tab): the panel measures, from the phone's own browser, the first-connection time and the best of three follow-up requests to every proxy, with a green / yellow / red verdict and a plain explanation. These are real measurements, not estimates; they show whether the slow part is the route to Cloudflare (it almost always is).
+- Bot: **🧭 Why is ping high?** (plain explanation + what to try) and **🆕 What's new** buttons in the main menu (fa / en / ru).
+- Panel: calmer, cleaner skin (glass cards, softer shadows, button feedback, reduced-motion aware) and a short legend under the Usage toolbar that says what each button does.
+
+Honest note: the proxy core is unchanged. Telegram's ping is about five round trips to Cloudflare in a row, and the core already starts the upstream connection immediately; measured, the Worker adds only about 100–130 ms of a typical 1200 ms ping.
+
+## 7.9.3 (core v6.6 unchanged, bundle v15 — no proxy update needed)
+
+New
+- **Bulk delete:** in the panel's Usage tab, **☑ Select** → tap cards (or **All shown**, which respects search/filter) → **Delete**. Without a token the proxies are only removed from the panel; with a one-time token and account ID their Workers are deleted from Cloudflare too. API: `bulk_del` (max 10 ids per call, the panel sends batches of 10).
+- **Log page:** the Usage tab's **📜 Log** shows the activity log with readable labels in fa / en / ru, red cards for outages, errors and security events, filters (all / outages & errors / security / activity) and "load more". API: `events` accepts `k: 'net'` and `before: <id>`, rows now carry `id`, answers carry `more`.
+- **Vazirmatn font embedded** (Vazirmatn UI NL 33.003, SIL OFL 1.1, `docs/FONT-LICENSE-OFL.txt`) for Persian/Arabic letters only, so the panel needs no font download. The panel's CSP gained `font-src data:`.
+- **Faster panel opening:** `/app` now sends an ETag and answers `304` with no body while the page is unchanged (the page is bigger now because of the font).
+
+Honest note: nothing in this release changes the proxy core. Telegram's ping is dominated by the user's own round trips to Cloudflare, see the guide.
+
+## 7.9.2 (core v6.6, bundle v15 — update your proxies once)
+
+Bug fixes
+- **Repair:** paused proxies that were marked down used to take the 8 slots of a repair run, so other down proxies were never reached. They are now skipped in the query itself.
+- **Core:** if the bot could not be reached, the request and byte counts of that report were lost; they are now carried over to the next report.
+- **Mini App:** after 24 hours the panel's sign-in expires by design, and the user only saw "Authentication failed". It now explains it in fa / en / ru and offers a Close button (also shown when the panel is opened again after 23 h).
+
+New
+- **🔗 Links** button in the bot: all your proxy links in one message.
+- **Slow-upstream warning:** a proxy whose measured Telegram open time is above 600 ms gets a ⚠️ tag in the panel and in the bot's ⚡ Ping screen, with the advice to try another location.
+- Bot menu re-arranged (8 rows).
+
+## 7.9.1 (core v6.5, bundle v14 — update your proxies once)
+
+- **Core 6.5, honest numbers:** the hedged connect to Telegram now adapts to the measured open time (hedges start at about 2.5x and 5x the moving average, never earlier than 350 / 900 ms; before the first measurement the old 1.2 s / 2.8 s apply). It shortens the *tail* — a stalled first attempt is replaced sooner — and does not change a normal, healthy connect. There are no hidden tricks here: your ping is still mostly your provider's route to Cloudflare.
+- **Measured, not guessed:** each proxy reports how long Telegram's side needs to open a socket; the Mini App shows it on the card and the bot's ⚡ Ping screen shows it next to the bot-server → proxy time.
+- **Repair down proxies (owner):** Mini App → System, bot `/repair` or Admin → 🔧. Re-checks proxies marked down (8 per run), clears false alarms, and tells the owners of dead ones what to do (once per 6 h). It cannot re-deploy a proxy — that needs the owner's own Cloudflare token.
+- **Full backup from the bot (owner):** `/backup`, Admin → 💾 or Mini App → System. The bot sends the data export, the proxy core and the Mini App it is running, plus a link to the full source zip on GitHub (the bot's own worker file is not available at runtime).
+- **Richer bot menu:** 📊 Usage, ⚡ Ping, 🤖 Personal bot, 🛠 Admin (admins/owner), in fa / en / ru.
+- API: `a_repair`, `a_backup`; `/r` report accepts `o` (open time ms); proxy list carries `ol`.
+
 ## 7.9 (core v6.4, bundle v13 — update your proxies once to enable limits)
 
 - **Live limits for every proxy:** the bot answers each usage report with what the core must enforce right now — pause (daily cap reached or expiry date passed), maximum simultaneous devices (distinct IPs) and lanes per device. Limits reach a proxy within about 5 minutes. They are practical limits, not billing: usage is reported in batches, devices are counted per running worker instance, and connections that are already open may finish.

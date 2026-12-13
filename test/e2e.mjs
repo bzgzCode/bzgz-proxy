@@ -322,7 +322,7 @@ test('limits: stop answer closes the door for new lanes, running lanes survive',
   try {
     const c = await boot(HEX(), { ...LIM }, '3.3.3.3'), { app } = c;
     app.send(1, 1); await waitFor(() => repBodies.length > 0, 3000); await sleep(150);
-    ok(JSON.parse(repBodies[0]).p === 'tgp-test01', 'report must carry the proxy id');
+    ok(JSON.parse(repBodies[0]).p === 'tgp-test01', 'report must carry the proxy id'); ok(typeof JSON.parse(repBodies[0]).o === 'number', 'report must carry the measured open time');
     app.send(1, 2); await waitFor(() => app.closed(2), 8000);
     ok(!app.closed(1), 'lane that was already running must keep working'); c.stop();
   } finally { worker = keep; }

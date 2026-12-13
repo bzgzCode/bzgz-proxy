@@ -4,8 +4,8 @@
 import PROXY_CODE from './core.html';
 import APP_HTML from './app.html';
 
-const VERSION = '7.9.0';
-const BUNDLE = 'v13'; // bumped whenever the proxy code changes; users update their proxies themselves, nothing is ever pushed automatically
+const VERSION = '7.11.0';
+const BUNDLE = 'v15'; // bumped whenever the proxy code changes; users update their proxies themselves, nothing is ever pushed automatically
 // Wrapper placed in front of the unmodified proxy core: serves the private usage page at /_u/<secret>, everything else goes to the core.
 const WRAP = `import core from './core.js';
 const E = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -70,7 +70,7 @@ async function metaMany(env, keys) {
   return out;
 }
 const pmOf = (v) => { try { const o = JSON.parse(v || '{}'); return { fav: !!o.f, tag: o.t || '' }; } catch { return { fav: false, tag: '' }; } };
-const PFX = ['off:', 'pl:', 'ver:', 'geo:', 'pm:', 'ps:'];
+const PFX = ['off:', 'pl:', 'ver:', 'geo:', 'pm:', 'ps:', 'ol:'];
 const metaOfProxies = async (env, ids) => metaMany(env, ids.flatMap((id) => PFX.map((p) => p + id)));
 // Event log (outages, security, activity, errors). Best effort: logging must never break the request that caused it.
 // Nothing secret goes in: tokens, account ids and bot tokens are scrubbed before saving.
@@ -89,7 +89,7 @@ const eq = (a, b) => { a = String(a ?? ''); b = String(b ?? ''); let d = a.lengt
 // Telegram echoes this value in a header on every webhook call; derived from WH_SECRET so there is nothing extra to configure
 const hookTok = async (env) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('bzgz-hook:' + env.WH_SECRET)))].slice(0, 16).map((x) => x.toString(16).padStart(2, '0')).join('');
 const SEC = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()', 'cross-origin-opener-policy': 'same-origin' };
-const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://*.workers.dev; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org https://telegram.org";
+const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline' https://telegram.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src data:; connect-src 'self' https://*.workers.dev; base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org https://telegram.org";
 function secure(r, app) { try { for (const [k, v] of Object.entries(SEC)) r.headers.set(k, v); if (app) r.headers.set('content-security-policy', CSP); } catch {} return r; }
 
 // Idempotent: creates anything that is missing and never touches existing data, so every deploy is safe — even if the schema step was skipped.
@@ -126,7 +126,11 @@ export default {
 async function handle(req, env, ctx) {
     const u = new URL(req.url), p = u.pathname;
     try {
-      if (p === '/app') return new Response(APP_HTML, { headers: { 'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-cache' } });
+      if (p === '/app') { // the page carries an embedded font, so it is large: an unchanged copy is answered with 304 and no body
+        const et = '"' + VERSION + '-' + APP_HTML.length + '"', h = { 'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-cache', etag: et };
+        if (req.headers.get('if-none-match') === et) return new Response(null, { status: 304, headers: { etag: et, 'cache-control': 'no-cache' } });
+        return new Response(APP_HTML, { headers: h });
+      }
       await ensureSchema(env);
       if (eq(p, '/hook/' + env.WH_SECRET) && req.method === 'POST') {
         if ((await metaGet(env, 'whsec')) === '1' && !eq(req.headers.get('x-telegram-bot-api-secret-token'), await hookTok(env))) return new Response('no', { status: 403 });
@@ -171,9 +175,33 @@ async function limitsFor(env, p, today) {
 }
 
 const UBT = {
-  en: { pw: '🔐 <b>Personal bot</b>\n\nSend the password to continue.\n🔒 I delete your message right away.', lock: '⛔ Too many wrong tries. Locked for 15 minutes.', bad: (n) => `❌ Wrong password. ${n} attempt(s) left.`, hi: '✅ Signed in for 12 hours.', menu: (n) => `🪟 <b>Your proxies</b> (${n})\n\nTap one to manage it.`, none: 'You have no proxies yet. Create one in the main bot.', det: (p) => `🔹 <b>${p.name}</b>${p.off ? ' — ⏸ paused' : ''}\n\n📊 Today: <b>${p.today}</b>\n📈 7 days: <b>${p.week}</b>\n👥 Devices: <b>${p.dv || '∞'}</b>\n📦 Daily cap: <b>${p.cap ? p.cap + ' MB' : '∞'}</b>${p.exp ? `\n⏳ Expires: <b>${p.exp}</b>` : ''}\n\nLimits take effect within about 5 minutes.`, add: '➕ Add to Telegram', dv: '👥 Devices', cap: '📦 Daily cap', back: '🔙 Back', out: '🚪 Sign out', bye: '👋 Signed out.', saved: '✔ Saved', limit: (n, w) => `⛔ <b>${n}</b> is ${w === 'exp' ? 'expired' : 'over its daily cap'} and is paused by its limit.`, gone: '⚠️ Not found.', alert: '🚨 Someone entered a wrong password 5 times in your personal bot. It is locked for 15 minutes. Change the password in the panel if it was not you.' },
-  fa: { pw: '🔐 <b>بات شخصی</b>\n\nبرای ادامه رمز را بفرستید.\n🔒 پیام شما فوراً پاک می‌شود.', lock: '⛔ تلاش اشتباه زیاد بود. ۱۵ دقیقه قفل است.', bad: (n) => `❌ رمز اشتباه است. ${n} تلاش مانده.`, hi: '✅ برای ۱۲ ساعت وارد شدید.', menu: (n) => `🪟 <b>پروکسی‌های شما</b> (${n})\n\nیکی را بزنید تا مدیریت کنید.`, none: 'هنوز پروکسی ندارید. در بات اصلی بسازید.', det: (p) => `🔹 <b>${p.name}</b>${p.off ? ' — ⏸ متوقف' : ''}\n\n📊 امروز: <b>${p.today}</b>\n📈 ۷ روز: <b>${p.week}</b>\n👥 دستگاه: <b>${p.dv || '∞'}</b>\n📦 سقف روزانه: <b>${p.cap ? p.cap + ' MB' : '∞'}</b>${p.exp ? `\n⏳ انقضا: <b>${p.exp}</b>` : ''}\n\nمحدودیت‌ها حدود ۵ دقیقه بعد اعمال می‌شوند.`, add: '➕ افزودن به تلگرام', dv: '👥 دستگاه', cap: '📦 سقف روزانه', back: '🔙 برگشت', out: '🚪 خروج', bye: '👋 خارج شدید.', saved: '✔ ذخیره شد', limit: (n, w) => `⛔ پروکسی <b>${n}</b> ${w === 'exp' ? 'منقضی شده' : 'به سقف روزانه رسیده'} و با محدودیت متوقف شد.`, gone: '⚠️ پیدا نشد.', alert: '🚨 در بات شخصی شما ۵ بار رمز اشتباه وارد شد و ۱۵ دقیقه قفل شد. اگر خودتان نبودید رمز را در پنل عوض کنید.' },
-  ru: { pw: '🔐 <b>Личный бот</b>\n\nОтправьте пароль, чтобы продолжить.\n🔒 Сообщение сразу удаляется.', lock: '⛔ Слишком много ошибок. Блокировка на 15 минут.', bad: (n) => `❌ Неверный пароль. Осталось попыток: ${n}.`, hi: '✅ Вход выполнен на 12 часов.', menu: (n) => `🪟 <b>Ваши прокси</b> (${n})\n\nВыберите прокси для управления.`, none: 'Прокси пока нет. Создайте его в основном боте.', det: (p) => `🔹 <b>${p.name}</b>${p.off ? ' — ⏸ пауза' : ''}\n\n📊 Сегодня: <b>${p.today}</b>\n📈 7 дней: <b>${p.week}</b>\n👥 Устройства: <b>${p.dv || '∞'}</b>\n📦 Лимит в день: <b>${p.cap ? p.cap + ' MB' : '∞'}</b>${p.exp ? `\n⏳ Срок: <b>${p.exp}</b>` : ''}\n\nЛимиты применяются примерно через 5 минут.`, add: '➕ Добавить в Telegram', dv: '👥 Устройства', cap: '📦 Лимит в день', back: '🔙 Назад', out: '🚪 Выйти', bye: '👋 Вы вышли.', saved: '✔ Сохранено', limit: (n, w) => `⛔ <b>${n}</b>: ${w === 'exp' ? 'срок истёк' : 'дневной лимит исчерпан'}, прокси приостановлен лимитом.`, gone: '⚠️ Не найдено.', alert: '🚨 В вашем личном боте 5 раз ввели неверный пароль. Блокировка на 15 минут. Если это были не вы, смените пароль в панели.' },
+  en: { bLcg: '📍 Locations', lcgText: '📍 <b>Locations: what they change</b>\n\nA location decides <b>where your proxy runs relative to Telegram</b>. It shortens the leg between the proxy and Telegram\'s servers, which is only about 100–130 ms of a typical ping. It does <b>not</b> change the route between your phone and Cloudflare, which is the biggest part.\n\n<b>How to choose</b>\n• <b>Smart</b> is the best default: Cloudflare puts the proxy where the trip to Telegram is shortest.\n• Telegram\'s main servers are in <b>Amsterdam</b> (most accounts), <b>Miami</b> and <b>Singapore</b>, so the Netherlands, USA and Singapore are natural picks.\n• Test, don\'t guess: after changing it, open the panel → Usage → <b>📡 Phone ping</b>. Each proxy shows the proxy→Telegram time, so you can compare locations with real numbers.\n\nLocation can be changed any time with Update.', bPgd: '🧭 Why is ping high?', bWn: '🆕 What\'s new', pgdText: '🧭 <b>Why is the ping high?</b>\n\nTelegram\'s ping is several round trips in a row (connect, secure the link, upgrade, handshake). Roughly: <b>ping ≈ 5 × the time from your phone to Cloudflare</b>. On a slow route (say 240 ms) that is already about 1200 ms, whatever the proxy does. The proxy itself adds only about 100–130 ms.\n\n<b>What to do</b>\n1. Open the panel → Usage → <b>📡 Phone ping</b>: it measures the real route from this phone.\n2. Try another network (other Wi-Fi or SIM). This changes the result the most.\n\nNo code change can make a slow route fast, so I only promise what can be measured.', wnText: '🆕 <b>What\'s new in 7.11</b>\n\n• 📍 <b>12 more locations</b> (23 fixed ones plus Smart) and a clear explanation of what a location changes\n• 📡 <b>Phone ping</b> now also shows the proxy→Telegram time per proxy, so locations can be compared with real numbers\n• ☑ <b>Bulk delete</b> and 📜 <b>readable log</b> (7.9.3)\n• 🧭 <b>Why is ping high?</b> button with plain explanation\n• Calmer, cleaner panel look and a short legend for the buttons\n• Persian font built into the panel', bLnk: '🔗 Links', lnkHdr: '🔗 <b>Your proxy links</b>', lnkNote: 'Tap a link to add the proxy in Telegram. Anyone who has a link can use that proxy.',
+  bUsg: '📊 Usage', bPng: '⚡ Ping', bUbm: '🤖 Personal bot', bAdm: '🛠 Admin', bRep: '🔧 Repair down proxies', bBk: '💾 Full backup', bOwnerPanel: '🪟 Owner panel',
+  usgHdr: '📊 <b>Your usage</b>', usgSum: (a, b, c) => `Today: <b>${a}</b> · ${b} requests\n7 days: <b>${c}</b>`,
+  pngHdr: '⚡ <b>Ping check</b>', pngOpen: 'Time Telegram needs to open a connection (measured by the proxy):', pngSlow: '⚠️ above 600 ms the proxy itself is slow to reach Telegram — try another location.', pngNote: 'The ms above is the bot server → your proxy, not your phone → proxy. For your own number use Ping Doctor in the panel.',
+  admText: (u, n, p, d, r, b) => `🛠 <b>Admin</b>\n\n👥 Users: <b>${u}</b> (+${n} today)\n📡 Proxies: <b>${p}</b> (down: ${d})\n📊 Today: ${r} requests · ${b}`,
+  repRes: (R) => `🔧 <b>Repair finished</b>\n\nChecked: ${R.checked} · back online: <b>${R.fixed}</b> · still down: <b>${R.still}</b> · owners told: ${R.told}${R.more ? `\n➕ ${R.more} more are marked down — run it again.` : ''}`, repNone: '✅ No proxy is marked down right now.',
+  repUser: (n) => `🔴 Your proxy <b>${n}</b> is not answering.\n\nOpen the panel and press <b>Update</b> on it, or create a new proxy in another location. The bot cannot re-deploy it for you without your token.`, repBtn: '🪟 Open panel',
+  bkData: (u, p) => `Data backup — ${u} users, ${p} proxies. Keep it private.`, bkCore: 'Proxy core running now', bkApp: 'Mini App running now', bkNote: (v) => `💾 Backup done (v${v}).\nThe full project source (worker + docs + tests) is on GitHub:`, bkZip: '⬇️ Download source (zip)',
+  pw: '🔐 <b>Personal bot</b>\n\nSend the password to continue.\n🔒 I delete your message right away.', lock: '⛔ Too many wrong tries. Locked for 15 minutes.', bad: (n) => `❌ Wrong password. ${n} attempt(s) left.`, hi: '✅ Signed in for 12 hours.', menu: (n) => `🪟 <b>Your proxies</b> (${n})\n\nTap one to manage it.`, none: 'You have no proxies yet. Create one in the main bot.', det: (p) => `🔹 <b>${p.name}</b>${p.off ? ' — ⏸ paused' : ''}\n\n📊 Today: <b>${p.today}</b>\n📈 7 days: <b>${p.week}</b>\n👥 Devices: <b>${p.dv || '∞'}</b>\n📦 Daily cap: <b>${p.cap ? p.cap + ' MB' : '∞'}</b>${p.exp ? `\n⏳ Expires: <b>${p.exp}</b>` : ''}\n\nLimits take effect within about 5 minutes.`, add: '➕ Add to Telegram', dv: '👥 Devices', cap: '📦 Daily cap', back: '🔙 Back', out: '🚪 Sign out', bye: '👋 Signed out.', saved: '✔ Saved', limit: (n, w) => `⛔ <b>${n}</b> is ${w === 'exp' ? 'expired' : 'over its daily cap'} and is paused by its limit.`, gone: '⚠️ Not found.', alert: '🚨 Someone entered a wrong password 5 times in your personal bot. It is locked for 15 minutes. Change the password in the panel if it was not you.' },
+  fa: { bLcg: '📍 لوکیشن‌ها', lcgText: '📍 <b>لوکیشن چه چیزی را عوض می‌کند؟</b>\n\nلوکیشن تعیین می‌کند <b>پروکسی نسبت به تلگرام کجا اجرا شود</b>. فاصله‌ی پروکسی تا سرورهای تلگرام را کم می‌کند که فقط حدود ۱۰۰ تا ۱۳۰ میلی‌ثانیه از پینگ معمول است. مسیر <b>گوشی تا کلودفلر</b> را، که بخش بزرگ پینگ است، عوض <b>نمی‌کند</b>.\n\n<b>چطور انتخاب کنم؟</b>\n• <b>هوشمند</b> بهترین حالت پیش‌فرض است: کلودفلر پروکسی را جایی می‌گذارد که مسیرش تا تلگرام کوتاه‌تر است.\n• سرورهای اصلی تلگرام در <b>آمستردام</b> (بیشتر اکانت‌ها)، <b>میامی</b> و <b>سنگاپور</b> هستند؛ پس هلند، آمریکا و سنگاپور انتخاب‌های طبیعی‌اند.\n• حدس نزن، اندازه بگیر: بعد از تغییر، پنل ← مصرف ← <b>📡 پینگ از گوشی</b>. زمان پروکسی تا تلگرام برای هر پروکسی نشان داده می‌شود و می‌توانی لوکیشن‌ها را با عدد واقعی مقایسه کنی.\n\nلوکیشن را هر وقت خواستی با «به‌روزرسانی» عوض کن.', bPgd: '🧭 چرا پینگ بالاست؟', bWn: '🆕 تازه‌ها', pgdText: '🧭 <b>چرا پینگ بالاست؟</b>\n\nپینگ تلگرام چند رفت‌وبرگشت پشت‌سرهم است (اتصال، امن‌سازی، ارتقا، دست‌دادن). تقریباً: <b>پینگ ≈ ۵ × زمان گوشی تا کلودفلر</b>. روی مسیر کند (مثلاً ۲۴۰ میلی‌ثانیه) همین الان حدود ۱۲۰۰ می‌شود، هر کاری پروکسی بکند. خود پروکسی فقط حدود ۱۰۰ تا ۱۳۰ میلی‌ثانیه اضافه می‌کند.\n\n<b>چه کنم؟</b>\n۱. پنل ← مصرف ← <b>📡 پینگ از گوشی</b>: مسیر واقعی همین گوشی را اندازه می‌گیرد.\n۲. شبکه‌ی دیگر امتحان کن (وای‌فای یا سیم‌کارت دیگر). بیشترین اثر را دارد.\n\nهیچ تغییری در کد مسیر کند را سریع نمی‌کند؛ برای همین فقط چیزی را قول می‌دهم که قابل اندازه‌گیری است.', wnText: '🆕 <b>تازه‌های ۷.۱۱</b>\n\n• 📍 <b>۱۲ لوکیشن جدید</b> (جمعاً ۲۳ لوکیشن ثابت به‌علاوه‌ی هوشمند) و توضیح روشن اینکه لوکیشن چه چیزی را عوض می‌کند\n• 📡 <b>پینگ از گوشی</b> حالا زمان پروکسی تا تلگرام را هم نشان می‌دهد تا لوکیشن‌ها را با عدد واقعی مقایسه کنی\n• ☑ <b>حذف گروهی</b> و 📜 <b>لاگ خوانا</b> (۷.۹.۳)\n• دکمه‌ی 🧭 <b>چرا پینگ بالاست؟</b> با توضیح ساده\n• ظاهر آرام‌تر و تمیزتر پنل و راهنمای کوتاه دکمه‌ها\n• فونت فارسی داخل پنل', bLnk: '🔗 لینک‌ها', lnkHdr: '🔗 <b>لینک پروکسی‌های شما</b>', lnkNote: 'روی لینک بزن تا پروکسی در تلگرام اضافه شود. هر کس لینک را داشته باشد می‌تواند از آن پروکسی استفاده کند.',
+  bUsg: '📊 مصرف', bPng: '⚡ پینگ', bUbm: '🤖 بات شخصی', bAdm: '🛠 مدیریت', bRep: '🔧 تعمیر پروکسی‌های قطع', bBk: '💾 بکاب کامل', bOwnerPanel: '🪟 پنل مالک',
+  usgHdr: '📊 <b>مصرف شما</b>', usgSum: (a, b, c) => `امروز: <b>${a}</b> · ${b} درخواست\nهفت روز: <b>${c}</b>`,
+  pngHdr: '⚡ <b>بررسی پینگ</b>', pngOpen: 'زمانی که تلگرام برای باز کردن اتصال لازم دارد (اندازه‌گیری خود پروکسی):', pngSlow: '⚠️ بالای ۶۰۰ میلی‌ثانیه خود پروکسی دیر به تلگرام می‌رسد — لوکیشن دیگری امتحان کن.', pngNote: 'عدد میلی‌ثانیه‌ی بالا از سرور بات تا پروکسی توست، نه گوشی تا پروکسی. برای عدد واقعی خودت از «دکتر پینگ» در پنل استفاده کن.',
+  admText: (u, n, p, d, r, b) => `🛠 <b>مدیریت</b>\n\n👥 کاربران: <b>${u}</b> (+${n} امروز)\n📡 پروکسی‌ها: <b>${p}</b> (قطع: ${d})\n📊 امروز: ${r} درخواست · ${b}`,
+  repRes: (R) => `🔧 <b>تعمیر تمام شد</b>\n\nبررسی‌شده: ${R.checked} · دوباره آنلاین: <b>${R.fixed}</b> · هنوز قطع: <b>${R.still}</b> · اطلاع به مالک: ${R.told}${R.more ? `\n➕ ${R.more} پروکسی دیگر قطع علامت خورده — دوباره اجرا کن.` : ''}`, repNone: '✅ الان هیچ پروکسی قطع نیست.',
+  repUser: (n) => `🔴 پروکسی <b>${n}</b> جواب نمی‌دهد.\n\nپنل را باز کن و روی آن «به‌روزرسانی» را بزن، یا یک پروکسی تازه در لوکیشن دیگر بساز. بات بدون توکن تو نمی‌تواند آن را دوباره دیپلوی کند.`, repBtn: '🪟 باز کردن پنل',
+  bkData: (u, p) => `بکاب داده — ${u} کاربر، ${p} پروکسی. خصوصی نگهش دار.`, bkCore: 'هسته‌ی پروکسی که الان اجرا می‌شود', bkApp: 'مینی‌اپی که الان اجرا می‌شود', bkNote: (v) => `💾 بکاب انجام شد (v${v}).\nسورس کامل پروژه (ورکر + مستندات + تست‌ها) روی گیت‌هاب است:`, bkZip: '⬇️ دانلود سورس (zip)',
+  pw: '🔐 <b>بات شخصی</b>\n\nبرای ادامه رمز را بفرستید.\n🔒 پیام شما فوراً پاک می‌شود.', lock: '⛔ تلاش اشتباه زیاد بود. ۱۵ دقیقه قفل است.', bad: (n) => `❌ رمز اشتباه است. ${n} تلاش مانده.`, hi: '✅ برای ۱۲ ساعت وارد شدید.', menu: (n) => `🪟 <b>پروکسی‌های شما</b> (${n})\n\nیکی را بزنید تا مدیریت کنید.`, none: 'هنوز پروکسی ندارید. در بات اصلی بسازید.', det: (p) => `🔹 <b>${p.name}</b>${p.off ? ' — ⏸ متوقف' : ''}\n\n📊 امروز: <b>${p.today}</b>\n📈 ۷ روز: <b>${p.week}</b>\n👥 دستگاه: <b>${p.dv || '∞'}</b>\n📦 سقف روزانه: <b>${p.cap ? p.cap + ' MB' : '∞'}</b>${p.exp ? `\n⏳ انقضا: <b>${p.exp}</b>` : ''}\n\nمحدودیت‌ها حدود ۵ دقیقه بعد اعمال می‌شوند.`, add: '➕ افزودن به تلگرام', dv: '👥 دستگاه', cap: '📦 سقف روزانه', back: '🔙 برگشت', out: '🚪 خروج', bye: '👋 خارج شدید.', saved: '✔ ذخیره شد', limit: (n, w) => `⛔ پروکسی <b>${n}</b> ${w === 'exp' ? 'منقضی شده' : 'به سقف روزانه رسیده'} و با محدودیت متوقف شد.`, gone: '⚠️ پیدا نشد.', alert: '🚨 در بات شخصی شما ۵ بار رمز اشتباه وارد شد و ۱۵ دقیقه قفل شد. اگر خودتان نبودید رمز را در پنل عوض کنید.' },
+  ru: { bLcg: '📍 Локации', lcgText: '📍 <b>Локации: что они меняют</b>\n\nЛокация определяет, <b>где работает прокси относительно Telegram</b>. Она сокращает участок между прокси и серверами Telegram — это лишь около 100–130 мс типичного пинга. Маршрут между телефоном и Cloudflare, самая большая часть, <b>не меняется</b>.\n\n<b>Как выбрать</b>\n• <b>Умный</b> — лучший вариант по умолчанию: Cloudflare ставит прокси там, где путь до Telegram короче.\n• Основные серверы Telegram — в <b>Амстердаме</b> (большинство аккаунтов), <b>Майами</b> и <b>Сингапуре</b>, поэтому Нидерланды, США и Сингапур — естественный выбор.\n• Не гадайте, а измеряйте: после смены откройте панель → Использование → <b>📡 Пинг с телефона</b>. Для каждого прокси показано время прокси→Telegram, так что локации можно сравнить по реальным числам.\n\nЛокацию можно менять в любое время через «Обновить».', bPgd: '🧭 Почему высокий пинг?', bWn: '🆕 Что нового', pgdText: '🧭 <b>Почему высокий пинг?</b>\n\nПинг Telegram — это несколько обменов подряд (соединение, защита канала, апгрейд, рукопожатие). Примерно: <b>пинг ≈ 5 × время от телефона до Cloudflare</b>. На медленном маршруте (например 240 мс) это уже около 1200 мс, что бы ни делал прокси. Сам прокси добавляет лишь около 100–130 мс.\n\n<b>Что делать</b>\n1. Панель → Использование → <b>📡 Пинг с телефона</b>: измерит реальный маршрут с этого телефона.\n2. Попробуйте другую сеть (другой Wi-Fi или SIM) — это даёт больше всего.\n\nКод не сделает медленный маршрут быстрым, поэтому я обещаю только то, что можно измерить.', wnText: '🆕 <b>Что нового в 7.11</b>\n\n• 📍 <b>12 новых локаций</b> (всего 23 фиксированных плюс «Умный») и понятное объяснение, что меняет локация\n• 📡 <b>Пинг с телефона</b> теперь показывает и время прокси→Telegram, чтобы сравнивать локации по реальным числам\n• ☑ <b>Массовое удаление</b> и 📜 <b>читаемый журнал</b> (7.9.3)\n• Кнопка 🧭 <b>Почему высокий пинг?</b> с простым объяснением\n• Более спокойный вид панели и краткая подсказка по кнопкам\n• Шрифт для персидского встроен в панель', bLnk: '🔗 Ссылки', lnkHdr: '🔗 <b>Ссылки на ваши прокси</b>', lnkNote: 'Нажмите ссылку, чтобы добавить прокси в Telegram. Любой, у кого есть ссылка, может пользоваться этим прокси.',
+  bUsg: '📊 Расход', bPng: '⚡ Пинг', bUbm: '🤖 Личный бот', bAdm: '🛠 Админ', bRep: '🔧 Починить упавшие прокси', bBk: '💾 Полный бэкап', bOwnerPanel: '🪟 Панель владельца',
+  usgHdr: '📊 <b>Ваш расход</b>', usgSum: (a, b, c) => `Сегодня: <b>${a}</b> · ${b} запросов\n7 дней: <b>${c}</b>`,
+  pngHdr: '⚡ <b>Проверка пинга</b>', pngOpen: 'Время, нужное Telegram для открытия соединения (измеряет сам прокси):', pngSlow: '⚠️ выше 600 мс сам прокси медленно достаёт Telegram — попробуйте другую локацию.', pngNote: 'Миллисекунды выше — от сервера бота до вашего прокси, а не от телефона. Свой пинг смотрите в «Докторе пинга» в панели.',
+  admText: (u, n, p, d, r, b) => `🛠 <b>Админ</b>\n\n👥 Пользователи: <b>${u}</b> (+${n} сегодня)\n📡 Прокси: <b>${p}</b> (недоступны: ${d})\n📊 Сегодня: ${r} запросов · ${b}`,
+  repRes: (R) => `🔧 <b>Починка завершена</b>\n\nПроверено: ${R.checked} · снова онлайн: <b>${R.fixed}</b> · всё ещё недоступны: <b>${R.still}</b> · владельцев уведомлено: ${R.told}${R.more ? `\n➕ Ещё ${R.more} помечены как недоступные — запустите снова.` : ''}`, repNone: '✅ Сейчас нет недоступных прокси.',
+  repUser: (n) => `🔴 Ваш прокси <b>${n}</b> не отвечает.\n\nОткройте панель и нажмите «Обновить» или создайте новый прокси в другой локации. Без вашего токена бот не может переразвернуть его.`, repBtn: '🪟 Открыть панель',
+  bkData: (u, p) => `Бэкап данных — ${u} пользователей, ${p} прокси. Храните в тайне.`, bkCore: 'Ядро прокси, работающее сейчас', bkApp: 'Mini App, работающее сейчас', bkNote: (v) => `💾 Бэкап готов (v${v}).\nПолный исходный код проекта (воркер + документация + тесты) — на GitHub:`, bkZip: '⬇️ Скачать исходники (zip)',
+  pw: '🔐 <b>Личный бот</b>\n\nОтправьте пароль, чтобы продолжить.\n🔒 Сообщение сразу удаляется.', lock: '⛔ Слишком много ошибок. Блокировка на 15 минут.', bad: (n) => `❌ Неверный пароль. Осталось попыток: ${n}.`, hi: '✅ Вход выполнен на 12 часов.', menu: (n) => `🪟 <b>Ваши прокси</b> (${n})\n\nВыберите прокси для управления.`, none: 'Прокси пока нет. Создайте его в основном боте.', det: (p) => `🔹 <b>${p.name}</b>${p.off ? ' — ⏸ пауза' : ''}\n\n📊 Сегодня: <b>${p.today}</b>\n📈 7 дней: <b>${p.week}</b>\n👥 Устройства: <b>${p.dv || '∞'}</b>\n📦 Лимит в день: <b>${p.cap ? p.cap + ' MB' : '∞'}</b>${p.exp ? `\n⏳ Срок: <b>${p.exp}</b>` : ''}\n\nЛимиты применяются примерно через 5 минут.`, add: '➕ Добавить в Telegram', dv: '👥 Устройства', cap: '📦 Лимит в день', back: '🔙 Назад', out: '🚪 Выйти', bye: '👋 Вы вышли.', saved: '✔ Сохранено', limit: (n, w) => `⛔ <b>${n}</b>: ${w === 'exp' ? 'срок истёк' : 'дневной лимит исчерпан'}, прокси приостановлен лимитом.`, gone: '⚠️ Не найдено.', alert: '🚨 В вашем личном боте 5 раз ввели неверный пароль. Блокировка на 15 минут. Если это были не вы, смените пароль в панели.' },
 };
 const ut = (L, k, ...a) => { const v = (UBT[L] && UBT[L][k]) ?? UBT.en[k]; return typeof v === 'function' ? v(...a) : v; };
 
@@ -281,6 +309,7 @@ async function report(env, req) {
     bind(env, 'INSERT INTO usage(pid,day,req,bytes) VALUES(?,?,?,?) ON CONFLICT(pid,day) DO UPDATE SET req=req+excluded.req, bytes=bytes+excluded.bytes', [p.id, day(), r, by]),
     bind(env, 'UPDATE proxies SET seen=?, fail=0 WHERE id=?', [Date.now(), p.id]),
   ]);
+  const o = Math.round(Number(b.o)); if (o > 0 && o <= 60000) await metaSet(env, 'ol:' + p.id, JSON.stringify({ o, t: Date.now() })); // how long Telegram's side needed to open a socket (core 6.5+)
   if (p.fail > 0) await markUp(env, p); // a report proves the proxy is alive before the next health check notices
   const td = await one(env, 'SELECT bytes FROM usage WHERE pid=? AND day=?', p.id, day()), lim = await limitsFor(env, p, td ? td.bytes : 0);
   if (lim.x && (await metaGet(env, 'lx:' + p.id)) !== day() + lim.why) { // tell the owner once per day and reason
@@ -534,18 +563,99 @@ async function joinPing(env, origin, u, miss, force) {
 const joinMsg = (L, chs) => tr(L, 'joinTxt', chs) + (chs.some((c) => c.broken) ? '\n\n' + tr(L, 'joinBroken') : '');
 const joinKb = (L, chs) => ({ inline_keyboard: [...chs.filter((c) => c.url).map((c) => [{ text: tr(L, 'joinGo', c), url: c.url }]), [{ text: tr(L, 'joinBtn'), callback_data: 'chk' }]] });
 
+async function exportData(env) {
+  const [users, proxies, shares, admins, channels, meta, usage] = await Promise.all([
+    all(env, 'SELECT id,name,joined,last,lang,banned,notify,extra FROM users ORDER BY id LIMIT 20000'), all(env, 'SELECT id,uid,name,url,enter,secret,created,fail,seen FROM proxies ORDER BY created LIMIT 20000'),
+    all(env, 'SELECT alias,pid,uid,salt,hash,created,uses FROM shares LIMIT 20000'), all(env, 'SELECT id FROM admins'), all(env, 'SELECT id,title FROM channels'),
+    all(env, "SELECT k,v FROM meta WHERE k LIKE 'off:%' OR k LIKE 'pl:%' OR k LIKE 'ver:%' OR k LIKE 'geo:%' OR k LIKE 'pm:%' OR k LIKE 'ps:%' OR k LIKE 'np:%' OR k='fjoff' LIMIT 40000"), all(env, 'SELECT pid,day,req,bytes FROM usage WHERE day>=? LIMIT 40000', ago(30))]);
+  return { app: 'bzgz-proxy-full', v: 1, ts: Date.now(), version: VERSION, users, proxies, shares, admins, channels, meta, usage };
+}
+
+/* ================= 7.9.1: repair, full backup from the bot, richer menu ================= */
+const olOf = (v) => { try { const o = JSON.parse(v || 'null'); return o && o.o > 0 ? { o: o.o | 0, t: o.t | 0 } : null; } catch { return null; } };
+const SRC_ZIP = 'https://github.com/bzgzCode/bzgz-proxy/archive/refs/heads/main.zip';
+
+async function tgDoc(env, chat, name, content, caption) {
+  const f = new FormData(); f.append('chat_id', String(chat)); if (caption) { f.append('caption', caption); f.append('parse_mode', 'HTML'); }
+  f.append('document', new Blob([content], { type: 'application/octet-stream' }), name);
+  return fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendDocument`, { method: 'POST', body: f }).then((r) => r.json()).catch(() => ({}));
+}
+// Everything that can be restored: the data export, plus the exact proxy core and Mini App this bot is running right now. The bot's own worker.js is not available at runtime, so the full project comes as a download link.
+async function sendBackup(env, chat, L) {
+  const d = await exportData(env), stamp = new Date().toISOString().slice(0, 10);
+  await tgDoc(env, chat, `bzgz-data-${stamp}.json`, JSON.stringify(d), ut(L, 'bkData', d.users.length, d.proxies.length));
+  await tgDoc(env, chat, `core-${VERSION}.html`, PROXY_CODE, ut(L, 'bkCore'));
+  await tgDoc(env, chat, `app-${VERSION}.html`, APP_HTML, ut(L, 'bkApp'));
+  await say(env, chat, ut(L, 'bkNote', VERSION), { inline_keyboard: [[{ text: ut(L, 'bkZip'), url: SRC_ZIP }]] });
+}
+// Re-checks every proxy that is marked down (a few per run, to stay inside Cloudflare's per-request limits), clears false alarms, and tells the owners of the ones that are really down what to do.
+async function repairAll(env, origin) {
+  const ps = await all(env, "SELECT p.id,p.name,p.url,p.secret,p.fail,p.uid,u.notify,u.lang FROM proxies p JOIN users u ON u.id=p.uid WHERE p.fail>0 AND NOT EXISTS (SELECT 1 FROM meta m WHERE m.k='off:'||p.id) ORDER BY p.fail DESC, p.id LIMIT 8");
+  const left = (await one(env, "SELECT COUNT(*) n FROM proxies p WHERE p.fail>0 AND NOT EXISTS (SELECT 1 FROM meta m WHERE m.k='off:'||p.id)"))?.n || 0;
+  const mm = await metaMany(env, ps.map((p) => 'off:' + p.id).concat(ps.map((p) => 'rn:' + p.id)));
+  const R = { checked: 0, fixed: 0, still: 0, told: 0, more: Math.max(0, left - ps.length), list: [] };
+  for (const p of ps) {
+    if (mm['off:' + p.id]) continue;
+    R.checked++;
+    let up = false;
+    for (let i = 0; i < 2 && !up; i++) up = await fetch(p.url + '/health', { headers: { 'x-k': p.secret }, signal: AbortSignal.timeout(6000) }).then((x) => x.ok).catch(() => false);
+    if (up) { await run(env, 'UPDATE proxies SET fail=0 WHERE id=?', p.id); await markUp(env, p); R.fixed++; R.list.push({ id: p.id, name: p.name, ok: true }); continue; }
+    R.still++; R.list.push({ id: p.id, name: p.name, ok: false });
+    if (R.told < 5 && p.notify && Date.now() - (Number(mm['rn:' + p.id]) || 0) > 6 * 3600e3) { // at most one repair note per proxy every 6 hours
+      await metaSet(env, 'rn:' + p.id, String(Date.now()));
+      const L = LANGS[p.lang] ? p.lang : 'en';
+      await say(env, p.uid, ut(L, 'repUser', esc(p.name)), { inline_keyboard: [[{ text: ut(L, 'repBtn'), web_app: { url: `${origin}/app#use` } }]] }); R.told++;
+    }
+  }
+  await ev(env, 'act:repair', { info: { checked: R.checked, fixed: R.fixed, still: R.still } });
+  return R;
+}
+const repText = (L, R) => R.checked ? ut(L, 'repRes', R) + (R.list.length ? '\n\n' + R.list.map((x) => `${x.ok ? '✅' : '🔴'} ${esc(x.name)}`).join('\n') : '') : ut(L, 'repNone');
+async function pingText(env, L, uid) {
+  const ps = (await myProxies(env, uid)).slice(0, 6);
+  if (!ps.length) return tr(L, 'noProx');
+  const rows = await Promise.all(ps.map(async (p) => { const t0 = Date.now(); const ok = await fetch(p.url + '/health', { headers: { 'x-k': p.secret }, signal: AbortSignal.timeout(5000) }).then((x) => x.ok).catch(() => false); return `${ok ? '🟢' : '🔴'} ${esc(p.name)} — ${ok ? Date.now() - t0 + ' ms' : '—'}`; }));
+  const ol = await metaMany(env, ps.map((p) => 'ol:' + p.id)), meas = ps.map((p) => ({ p, o: olOf(ol['ol:' + p.id]) })).filter((x) => x.o).map((x) => `⏱ ${esc(x.p.name)}: ${x.o.o} ms${x.o.o > 600 ? ' ⚠️' : ''}`);
+  return `${ut(L, 'pngHdr')}\n\n${rows.join('\n')}${meas.length ? `\n\n${ut(L, 'pngOpen')}\n${meas.join('\n')}${meas.some((m) => m.includes('⚠️')) ? `\n${ut(L, 'pngSlow')}` : ''}` : ''}\n\n<i>${ut(L, 'pngNote')}</i>`;
+}
+async function linksText(env, L, uid) {
+  const ps = (await myProxies(env, uid)).slice(0, 12);
+  if (!ps.length) return tr(L, 'noProx');
+  return `${ut(L, 'lnkHdr')}\n\n${ps.map((p) => `<b>${esc(p.name)}</b>\n<code>${esc(p.enter)}</code>`).join('\n\n')}\n\n<i>${ut(L, 'lnkNote')}</i>`;
+}
+async function usageText(env, L, uid) {
+  const ps = await myProxies(env, uid);
+  if (!ps.length) return tr(L, 'noProx');
+  let tReq = 0, tB = 0, wB = 0;
+  const rows = [];
+  for (const p of ps.slice(0, 12)) { const u = await usageOf(env, p.id); tReq += u.tr; tB += u.tb; wB += u.wb; rows.push(`${p.fail >= 2 ? '🔴' : '🟢'} ${esc(p.name)} — ${fmtB(u.tb)} · ${u.tr.toLocaleString('en')} req`); }
+  return `${ut(L, 'usgHdr')}\n\n${rows.join('\n')}\n\n${ut(L, 'usgSum', fmtB(tB), tReq.toLocaleString('en'), fmtB(wB))}`;
+}
+const admText = async (env, L) => { const s = await stats(env); return ut(L, 'admText', s.users, s.newToday, s.proxies, s.down, s.req.toLocaleString('en'), fmtB(s.bytes || 0)); };
+const admKb = (L, o, owner) => ({ inline_keyboard: [
+  ...(owner ? [[{ text: ut(L, 'bRep'), callback_data: 'rep' }, { text: ut(L, 'bBk'), callback_data: 'bk' }]] : []),
+  [{ text: ut(L, 'bOwnerPanel'), web_app: { url: `${o}/app#admin` } }],
+  [{ text: tr(L, 'bBack'), callback_data: 'home' }],
+] });
+
 /* ---------- screens ---------- */
 const FAQ = { fa: [["این ربات چیه؟","یه ربات تلگرام که برات یه پروکسی تلگرام روی حساب کلودفلر خودت می‌سازه. رایگان و متن‌باز."],["توکن کلودفلر امنه؟","توکن فقط برای ساخت پروکسی استفاده میشه و ذخیره نمیشه. بهتره بعد از ساخت پاکش کنی."],["چطور وصل بشم؟","بعد از ساخت، دکمه «افزودن به تلگرام» رو بزن و تایید کن. یا لینک پروکسی رو توی چت بزن."],["پروکسی قطع‌وصل میشه، چیکار کنم؟","اول آپدیت رو بزن (مینی‌اپ ← مصرف). بعد لوکیشن «هوشمند» یا هلند/آلمان رو امتحان کن. اگه حجم درخواست امروز نزدیک ۱۰۰ هزاره، سقف رایگان کلودفلر داره پر میشه؛ یه پروکسی دیگه بساز."],["کدوم لوکیشن بهتره؟","اول «هوشمند»، بعد هلند یا آلمان. با دانلود یه فایل توی تلگرام سرعت رو مقایسه کن؛ تست پینگ فقط فاصله تا کلودفلر رو نشون میده."],["چطور آپدیت کنم؟","مینی‌اپ ← مصرف ← دکمه «آپدیت». هیچ‌چیز خودکار آپدیت نمیشه و لینک و تنظیماتت همون می‌مونه."],["چطور به دوستم بدم؟","روی پروکسی «اشتراک‌گذاری» رو بزن، اسم و رمز بذار. دوستت توی ربات «پروکسی دوستم» رو می‌زنه و اسم رو می‌نویسه."],["اگه اینترنت قطع شد؟","«کیت اضطراری» رو از قبل به Saved Messages فوروارد کن و چند پروکسی توی جاهای مختلف داشته باش. در قطع کامل اینترنت بین‌الملل هیچ پروکسی‌ای کار نمی‌کنه."]], en: [["What is this bot?","A Telegram bot that builds a Telegram proxy on your own Cloudflare account. Free and open source."],["Is my Cloudflare token safe?","The token is only used to create the proxy and is never stored. Delete it afterwards."],["How do I connect?","After creating, tap “Add to Telegram” and confirm, or paste the proxy link in any chat."],["My proxy keeps dropping, what now?","Update it first (Mini App → Usage). Then try the Smart location or Netherlands/Germany. If today's requests are close to 100k, the free Cloudflare limit is running out — make another proxy."],["Which location is best?","Smart first, then Netherlands or Germany. Compare real speed by downloading a file in Telegram; the ping test only shows the distance to Cloudflare."],["How do I update?","Mini App → Usage → Update. Nothing updates automatically and your link and settings stay the same."],["How do I give it to a friend?","Tap “Share” on the proxy, set a name and a password. Your friend taps “Use a friend's proxy” in the bot and writes the name."],["What if the internet is cut?","Forward the Emergency kit to Saved Messages and keep a few proxies in different places. If the connection to the international internet is cut completely, no proxy works."]] };
 const faqOf = (L) => FAQ[L] || FAQ.en;
 const faqKb = (L) => back(L, faqOf(L).map(([q], i) => [{ text: q, callback_data: 'fq:' + i }]));
-const home = (L, o) => ({ inline_keyboard: [
-  [{ text: tr(L, 'bNew'), callback_data: 'new' }, { text: tr(L, 'bUse'), callback_data: 'use' }],
-  [{ text: tr(L, 'bList'), callback_data: 'list' }, { text: tr(L, 'bPanel'), web_app: { url: `${o}/app` } }],
-  [{ text: tr(L, 'bProfile'), callback_data: 'profile' }, { text: tr(L, 'bSupport'), callback_data: 'sup' }],
-  [{ text: tr(L, 'bFaq'), callback_data: 'faq' }, { text: tr(L, 'bKit'), callback_data: 'kit' }],
-  [{ text: tr(L, 'bTip'), callback_data: 'tip' }],
-  [{ text: tr(L, 'bLang'), callback_data: 'lang' }, { text: tr(L, 'bHelp'), callback_data: 'help' }],
+const home = (L, o, adm) => ({ inline_keyboard: [
+  [{ text: tr(L, 'bNew'), callback_data: 'new' }, { text: tr(L, 'bPanel'), web_app: { url: `${o}/app` } }],
+  [{ text: tr(L, 'bList'), callback_data: 'list' }, { text: ut(L, 'bUsg'), callback_data: 'usg' }],
+  [{ text: ut(L, 'bPng'), callback_data: 'png' }, { text: ut(L, 'bLnk'), callback_data: 'lnk' }],
+  [{ text: tr(L, 'bKit'), callback_data: 'kit' }, { text: tr(L, 'bUse'), callback_data: 'use' }],
+  [{ text: ut(L, 'bUbm'), web_app: { url: `${o}/app#me` } }, { text: tr(L, 'bProfile'), callback_data: 'profile' }],
+  [{ text: ut(L, 'bPgd'), callback_data: 'pgd' }, { text: ut(L, 'bLcg'), callback_data: 'lcg' }],
+  [{ text: tr(L, 'bSupport'), callback_data: 'sup' }, { text: tr(L, 'bFaq'), callback_data: 'faq' }],
+  [{ text: tr(L, 'bTip'), callback_data: 'tip' }, { text: tr(L, 'bLang'), callback_data: 'lang' }],
+  [{ text: tr(L, 'bHelp'), callback_data: 'help' }, { text: ut(L, 'bWn'), callback_data: 'wn' }],
+  ...(adm ? [[{ text: ut(L, 'bAdm'), callback_data: 'adm' }]] : []),
 ] });
+
+
 const back = (L, extra = []) => ({ inline_keyboard: [...extra, [{ text: tr(L, 'bBack'), callback_data: 'home' }]] });
 const cancelKb = (L) => ({ inline_keyboard: [[{ text: tr(L, 'bCancel'), callback_data: 'cx' }]] });
 const usageOf = (env, pid) => one(env, 'SELECT COALESCE(SUM(CASE WHEN day=? THEN req END),0) tr, COALESCE(SUM(CASE WHEN day=? THEN bytes END),0) tb, COALESCE(SUM(bytes),0) wb FROM usage WHERE pid=? AND day>=?', day(), day(), pid, ago(6));
@@ -691,7 +801,7 @@ async function onUpdate(env, origin, up) {
   const miss = await missing(env, u);
   if (miss.length) { if (/^(cred|sp|shs):/.test(u.state || '')) await tg(env, 'deleteMessage', { chat_id: chat, message_id: m.message_id }); return await say(env, chat, joinMsg(L, miss), joinKb(L, miss)); }
 
-  if (cmd === '/cancel') { await run(env, 'UPDATE users SET state=NULL WHERE id=?', u.id); return await say(env, chat, tr(L, 'cancelled'), home(L, origin)); }
+  if (cmd === '/cancel') { await run(env, 'UPDATE users SET state=NULL WHERE id=?', u.id); return await say(env, chat, tr(L, 'cancelled'), home(L, origin, (await role(env, u.id)) !== 'user')); }
   if (cmd === '/new') { const v = await startNew(env, L, u); return await say(env, chat, v.text, v.kb); }
   if (u.state === 'names' && !t.startsWith('/')) {
     const names = cleanNames(t.split(/\n|,|،/));
@@ -731,6 +841,8 @@ async function onUpdate(env, origin, up) {
     if (cmd === '/unban' && id) { await run(env, 'UPDATE users SET banned=0 WHERE id=?', id); return await say(env, chat, '✅ Unbanned'); }
     if (cmd === '/adduser' && id) { await addUser(env, id); return await say(env, chat, '✅ Done'); }
     if (r === 'owner') {
+      if (cmd === '/repair') return await say(env, chat, repText(L, await repairAll(env, origin)));
+      if (cmd === '/backup') { await ev(env, 'act:backup', { uid: u.id }); return await sendBackup(env, chat, L); }
       if (cmd === '/broadcast' && arg) { await metaSet(env, 'bc', JSON.stringify({ text: arg, cur: 0, sent: 0 })); return await say(env, chat, '📣 Queued (20 users every 5 min).'); }
       if (cmd === '/addadmin' && id) { await run(env, 'INSERT OR IGNORE INTO admins(id) VALUES(?)', id); return await say(env, chat, '✅ Admin added'); }
       if (cmd === '/rmadmin' && id) { await run(env, 'DELETE FROM admins WHERE id=?', id); return await say(env, chat, '✅ Admin removed'); }
@@ -753,7 +865,7 @@ async function onUpdate(env, origin, up) {
   }
   if (!u.state && !t.startsWith('/') && ALIAS.test(t.toLowerCase()) && (await useShare(env, L, u, chat, t, undefined, true))) return;
   const hi = cmd === '/start' && r === 'user' && miss.verified ? tr(L, 'joinedOk') + '\n\n' : ''; // reached only when every channel check passed
-  await say(env, chat, hi + tr(L, 'welcome', esc(from.first_name)), home(L, origin));
+  await say(env, chat, hi + tr(L, 'welcome', esc(from.first_name)), home(L, origin, r !== 'user'));
 }
 
 async function listView(env, L, u) {
@@ -765,7 +877,7 @@ async function listView(env, L, u) {
 
 async function onCallback(env, origin, q, u, L) {
   const [act, id] = q.data.split(':'), r = await role(env, u.id);
-  let text = tr(L, 'welcome', esc(q.from.first_name)), kb = home(L, origin), toast;
+  let text = tr(L, 'welcome', esc(q.from.first_name)), kb = home(L, origin, r !== 'user'), toast;
   if (act === 'chk') await run(env, 'UPDATE users SET jchk=0 WHERE id=?', u.id);
   const miss = await missing(env, act === 'chk' ? { ...u, jchk: 0 } : u);
   if (miss.length) { await tg(env, 'answerCallbackQuery', { callback_query_id: q.id, text: act === 'chk' ? tr(L, 'notYet') : undefined, show_alert: act === 'chk' }); return await edit(env, q, joinMsg(L, miss), joinKb(L, miss)); }
@@ -777,13 +889,22 @@ async function onCallback(env, origin, q, u, L) {
   else if (act === 'kit') { const k = await kitText(env, L, u.id); text = k || tr(L, 'noProx'); kb = k ? kitKb(L) : back(L); }
   else if (act === 'faq') { text = tr(L, 'faqT'); kb = faqKb(L); }
   else if (/^fq:\d+$/.test(q.data)) { const f = faqOf(L)[Number(q.data.slice(3))]; text = f ? `<b>${esc(f[0])}</b>\n\n${esc(f[1])}` : tr(L, 'faqT'); kb = back(L, [[{ text: tr(L, 'bFaq'), callback_data: 'faq' }]]); }
+  else if (act === 'pgd') { text = ut(L, 'pgdText'); kb = back(L, [[{ text: ut(L, 'bPng'), callback_data: 'png' }, { text: tr(L, 'bPanel'), web_app: { url: `${origin}/app` } }]]); }
+  else if (act === 'lcg') { text = ut(L, 'lcgText'); kb = back(L, [[{ text: tr(L, 'bNew'), callback_data: 'new' }, { text: tr(L, 'bPanel'), web_app: { url: `${origin}/app` } }]]); }
+  else if (act === 'wn') { text = ut(L, 'wnText'); kb = back(L); }
+  else if (act === 'lnk') { text = await linksText(env, L, u.id); kb = back(L); }
+  else if (act === 'usg') { text = await usageText(env, L, u.id); kb = back(L); }
+  else if (act === 'png') { await tg(env, 'answerCallbackQuery', { callback_query_id: q.id, text: '⏳' }); text = await pingText(env, L, u.id); kb = back(L, [[{ text: '🔄', callback_data: 'png' }]]); }
+  else if (act === 'adm' && r !== 'user') { text = await admText(env, L); kb = admKb(L, origin, r === 'owner'); }
+  else if (act === 'rep' && r === 'owner') { await tg(env, 'answerCallbackQuery', { callback_query_id: q.id, text: '⏳' }); text = repText(L, await repairAll(env, origin)); kb = back(L, [[{ text: ut(L, 'bRep'), callback_data: 'rep' }], [{ text: ut(L, 'bAdm'), callback_data: 'adm' }]]); }
+  else if (act === 'bk' && r === 'owner') { await tg(env, 'answerCallbackQuery', { callback_query_id: q.id, text: '⏳' }); await sendBackup(env, q.message.chat.id, L); await ev(env, 'act:backup', { uid: u.id }); return; }
   else if (act === 'tip') { text = tr(L, 'tipText'); kb = back(L); }
   else if (act === 'use') { await run(env, "UPDATE users SET state='alias' WHERE id=?", u.id); text = tr(L, 'useAsk'); kb = cancelKb(L); }
   else if (act === 'profile') { text = tr(L, 'profile', u, (await myProxies(env, u.id)).length); kb = back(L); }
   else if (act === 'help') { text = tr(L, 'help'); kb = back(L); }
   else if (act === 'list') { const v = await listView(env, L, u); text = v.text; kb = v.kb; }
   else if (act === 'lang') { text = tr(L, 'langPick'); kb = { inline_keyboard: [Object.entries(LANGS).map(([k, n]) => ({ text: n, callback_data: 'sl:' + k })), [{ text: tr(L, 'bBack'), callback_data: 'home' }]] }; }
-  else if (act === 'sl' && LANGS[id]) { await run(env, 'UPDATE users SET lang=? WHERE id=?', id, u.id); L = id; text = tr(L, 'welcome', esc(q.from.first_name)); kb = home(L, origin); }
+  else if (act === 'sl' && LANGS[id]) { await run(env, 'UPDATE users SET lang=? WHERE id=?', id, u.id); L = id; text = tr(L, 'welcome', esc(q.from.first_name)); kb = home(L, origin, r !== 'user'); }
   else if (act === 'sup') { await run(env, "UPDATE users SET state='ticket' WHERE id=?", u.id); text = tr(L, 'supAsk'); kb = back(L); }
   else if (act === 'tr' && r !== 'user') { await run(env, 'UPDATE users SET state=? WHERE id=?', 'reply:' + id, u.id); await tg(env, 'answerCallbackQuery', { callback_query_id: q.id }); return await say(env, q.message.chat.id, `✍️ Send your reply to ticket #${id}:`); }
   else if (act === 'tc' && r !== 'user') { await run(env, "UPDATE tickets SET status='closed' WHERE id=?", id); toast = 'Closed'; text = esc(q.message.text || '') + '\n\n✅ Closed'; kb = undefined; }
@@ -792,7 +913,7 @@ async function onCallback(env, origin, q, u, L) {
   else if (p && act === 'ss') { await run(env, 'UPDATE users SET state=? WHERE id=?', 'shs:' + p.id, u.id); text = tr(L, 'shAsk'); kb = cancelKb(L); }
   else if (p && act === 'sx') { await run(env, 'DELETE FROM shares WHERE pid=?', p.id); toast = tr(L, 'shGone'); text = await shareText(env, L, p); kb = shareKb(L, p, false); }
   else if (p && act === 'dl') { text = tr(L, 'rmAsk', p.name); kb = { inline_keyboard: [[{ text: tr(L, 'bYes'), callback_data: 'dy:' + p.id }, { text: tr(L, 'bNo'), callback_data: 'px:' + p.id }]] }; }
-  else if (p && act === 'dy') { await env.DB.batch([bind(env, 'DELETE FROM proxies WHERE id=?', [p.id]), bind(env, 'DELETE FROM usage WHERE pid=?', [p.id]), bind(env, 'DELETE FROM shares WHERE pid=?', [p.id]), bind(env, 'DELETE FROM meta WHERE k IN (?,?,?,?,?,?)', ['off:' + p.id, 'pl:' + p.id, 'ver:' + p.id, 'geo:' + p.id, 'ps:' + p.id, 'lx:' + p.id])]); const v = await listView(env, L, u); text = tr(L, 'rmDone') + '\n\n' + v.text; kb = v.kb; }
+  else if (p && act === 'dy') { await env.DB.batch([bind(env, 'DELETE FROM proxies WHERE id=?', [p.id]), bind(env, 'DELETE FROM usage WHERE pid=?', [p.id]), bind(env, 'DELETE FROM shares WHERE pid=?', [p.id]), bind(env, 'DELETE FROM meta WHERE k IN (?,?,?,?,?,?,?,?)', ['off:' + p.id, 'pl:' + p.id, 'ver:' + p.id, 'geo:' + p.id, 'ps:' + p.id, 'lx:' + p.id, 'ol:' + p.id, 'rn:' + p.id])]); const v = await listView(env, L, u); text = tr(L, 'rmDone') + '\n\n' + v.text; kb = v.kb; }
   await tg(env, 'answerCallbackQuery', { callback_query_id: q.id, text: toast });
   await edit(env, q, text, kb);
 }
@@ -835,6 +956,10 @@ const LOCS = {
   nl: { region: 'gcp:europe-west4' }, eu: { region: 'aws:eu-central-1' }, gb: { region: 'aws:eu-west-2' }, fr: { region: 'aws:eu-west-3' }, se: { region: 'aws:eu-north-1' },
   ae: { region: 'aws:me-central-1' }, bh: { region: 'aws:me-south-1' }, in: { region: 'aws:ap-south-1' },
   asia: { region: 'aws:ap-southeast-1' }, jp: { region: 'aws:ap-northeast-1' }, us: { region: 'aws:us-east-1' },
+  // 7.11: more places. A region the account/provider does not accept is skipped by the deploy fallback below (the proxy is then simply deployed without a hint).
+  nl2: { region: 'azure:westeurope' }, de2: { region: 'gcp:europe-west3' }, it: { region: 'aws:eu-south-1' }, ch: { region: 'aws:eu-central-2' }, es: { region: 'aws:eu-south-2' },
+  pl: { region: 'gcp:europe-central2' }, fi: { region: 'gcp:europe-north1' }, qa: { region: 'gcp:me-central1' }, sa: { region: 'gcp:me-central2' },
+  hk: { region: 'aws:ap-east-1' }, kr: { region: 'aws:ap-northeast-2' }, usw: { region: 'aws:us-west-2' },
 };
 // Country restriction chosen in the panel (GEO env of the proxy). Only sent when the owner used the toggle, so values set by hand in the Cloudflare dashboard are left alone otherwise.
 const geoVars = async (env, pid) => { const v = await metaGet(env, 'geo:' + pid); return v == null ? {} : { GEO: v }; };
@@ -902,7 +1027,7 @@ async function api(req, env, route, origin) {
       case 'proxies': {
         const ps = await myProxies(env, u.id), mm = await metaOfProxies(env, ps.map((p) => p.id)), shm = Object.fromEntries((await all(env, 'SELECT pid, alias, hash<>\'\' pw, uses FROM shares WHERE uid=?', u.id)).map((r) => [r.pid, { alias: r.alias, pw: !!r.pw, uses: r.uses }]));
         const us = await all(env, 'SELECT pid, day, req, bytes FROM usage WHERE day>=? AND pid IN (SELECT id FROM proxies WHERE uid=?)', ago(6), u.id);
-        return ok({ bundle: BUNDLE, proxies: ps.map((p) => { const x = us.filter((s) => s.pid === p.id); const t = x.find((s) => s.day === day()); return { ...p, off: !!mm['off:' + p.id], ver: mm['ver:' + p.id] || 'v4', geo: mm['geo:' + p.id] ?? null, share: shm[p.id] || null, loc: mm['pl:' + p.id] || 'auto', ...pmOf(mm['pm:' + p.id]), set: psOf(mm['ps:' + p.id]), today: { req: t?.req || 0, bytes: t?.bytes || 0 }, week: x.reduce((a, s) => a + s.bytes, 0), spark: Array.from({ length: 7 }, (_, i) => x.find((s) => s.day === ago(6 - i))?.bytes || 0) }; }) });
+        return ok({ bundle: BUNDLE, proxies: ps.map((p) => { const x = us.filter((s) => s.pid === p.id); const t = x.find((s) => s.day === day()); return { ...p, off: !!mm['off:' + p.id], ver: mm['ver:' + p.id] || 'v4', geo: mm['geo:' + p.id] ?? null, share: shm[p.id] || null, loc: mm['pl:' + p.id] || 'auto', ...pmOf(mm['pm:' + p.id]), set: psOf(mm['ps:' + p.id]), ol: olOf(mm['ol:' + p.id]), today: { req: t?.req || 0, bytes: t?.bytes || 0 }, week: x.reduce((a, s) => a + s.bytes, 0), spark: Array.from({ length: 7 }, (_, i) => x.find((s) => s.day === ago(6 - i))?.bytes || 0) }; }) });
       }
       case 'settings': if (b.notify !== undefined) await run(env, 'UPDATE users SET notify=? WHERE id=?', b.notify ? 1 : 0, u.id); if (LANGS[b.lang]) await run(env, 'UPDATE users SET lang=? WHERE id=?', b.lang, u.id); return ok();
       case 'create': {
@@ -921,7 +1046,7 @@ async function api(req, env, route, origin) {
         const p = await one(env, 'SELECT * FROM proxies WHERE id=? AND uid=?', b.id, u.id);
         if (!p) return bad('notfound', 404);
         if (b.token) { const token = fixTok(b.token); if (token.length < 20) return bad('creds'); const acc = await resolveAccount(token, String(b.account || '').trim()); await cf(token, 'DELETE', `/accounts/${acc}/workers/scripts/${p.id}?force=true`).catch((e) => { if (e.code !== 10007) throw e; }); } // 10007 = already gone
-        await env.DB.batch([bind(env, 'DELETE FROM proxies WHERE id=?', [p.id]), bind(env, 'DELETE FROM usage WHERE pid=?', [p.id]), bind(env, 'DELETE FROM shares WHERE pid=?', [p.id]), bind(env, 'DELETE FROM meta WHERE k IN (?,?,?,?,?,?,?,?)', ['off:' + p.id, 'pl:' + p.id, 'ver:' + p.id, 'geo:' + p.id, 'pm:' + p.id, 'ff:' + p.id, 'ps:' + p.id, 'lx:' + p.id]), bind(env, 'DELETE FROM events WHERE pid=?', [p.id])]);
+        await env.DB.batch([bind(env, 'DELETE FROM proxies WHERE id=?', [p.id]), bind(env, 'DELETE FROM usage WHERE pid=?', [p.id]), bind(env, 'DELETE FROM shares WHERE pid=?', [p.id]), bind(env, 'DELETE FROM meta WHERE k IN (?,?,?,?,?,?,?,?,?,?)', ['off:' + p.id, 'pl:' + p.id, 'ver:' + p.id, 'geo:' + p.id, 'pm:' + p.id, 'ff:' + p.id, 'ps:' + p.id, 'lx:' + p.id, 'ol:' + p.id, 'rn:' + p.id]), bind(env, 'DELETE FROM events WHERE pid=?', [p.id])]);
         await ev(env, 'act:delete', { uid: u.id, info: { name: p.name } });
         return ok();
       }
@@ -987,9 +1112,30 @@ async function api(req, env, route, origin) {
         return ok({ prefs: await prefsOf(env, u.id), notify: !!u.notify });
       }
       case 'events': {
-        const k = ['sec', 'act'].includes(b.k) ? b.k : null;
-        const rows = k ? await all(env, 'SELECT ts,pid,kind,info FROM events WHERE uid=? AND kind LIKE ? ORDER BY id DESC LIMIT 60', u.id, k + ':%') : await all(env, "SELECT ts,pid,kind,info FROM events WHERE uid=? AND kind<>'err' ORDER BY id DESC LIMIT 60", u.id);
-        return ok({ events: rows });
+        const k = ['sec', 'act'].includes(b.k) ? b.k : null, net = b.k === 'net', before = Number(b.before) || 0, lim = 40;
+        const w = before ? ' AND id<?' : '', a = before ? [before] : [];
+        const rows = net ? await all(env, "SELECT id,ts,pid,kind,info FROM events WHERE uid=? AND kind IN ('down','up','quota','err')" + w + ' ORDER BY id DESC LIMIT ' + lim, u.id, ...a)
+          : k ? await all(env, 'SELECT id,ts,pid,kind,info FROM events WHERE uid=? AND kind LIKE ?' + w + ' ORDER BY id DESC LIMIT ' + lim, u.id, k + ':%', ...a)
+          : await all(env, "SELECT id,ts,pid,kind,info FROM events WHERE uid=? AND kind<>'err'" + w + ' ORDER BY id DESC LIMIT ' + lim, u.id, ...a);
+        return ok({ events: rows, more: rows.length === lim });
+      }
+      case 'bulk_del': { // remove several proxies at once (at most 10 per call: every one costs D1 queries and, with a token, a Cloudflare call)
+        const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(String))].slice(0, 10);
+        if (!ids.length) return bad('notfound', 404);
+        const ps = await all(env, `SELECT id,name FROM proxies WHERE uid=? AND id IN (${ids.map(() => '?').join(',')})`, u.id, ...ids);
+        if (!ps.length) return bad('notfound', 404);
+        let acc = null, token = '';
+        if (b.token) { token = fixTok(b.token); if (token.length < 20) return bad('creds'); acc = await resolveAccount(token, String(b.account || '').trim()); }
+        const done = [], failed = [];
+        for (const p of ps) {
+          try {
+            if (token) await cf(token, 'DELETE', `/accounts/${acc}/workers/scripts/${p.id}?force=true`).catch((e) => { if (e.code !== 10007) throw e; });
+            await env.DB.batch([bind(env, 'DELETE FROM proxies WHERE id=?', [p.id]), bind(env, 'DELETE FROM usage WHERE pid=?', [p.id]), bind(env, 'DELETE FROM shares WHERE pid=?', [p.id]), bind(env, 'DELETE FROM meta WHERE k IN (?,?,?,?,?,?,?,?,?,?)', ['off:' + p.id, 'pl:' + p.id, 'ver:' + p.id, 'geo:' + p.id, 'pm:' + p.id, 'ff:' + p.id, 'ps:' + p.id, 'lx:' + p.id, 'ol:' + p.id, 'rn:' + p.id]), bind(env, 'DELETE FROM events WHERE pid=?', [p.id])]);
+            done.push(p.id);
+          } catch (e) { failed.push(p.id); }
+        }
+        await ev(env, 'act:delete', { uid: u.id, info: { n: done.length, bulk: true } });
+        return ok({ done, failed });
       }
       case 'uptime': { // real numbers from the outage log: nothing is estimated beyond the check interval
         const p = await one(env, 'SELECT id,created,fail,seen FROM proxies WHERE id=? AND uid=?', b.id, u.id);
@@ -1097,13 +1243,12 @@ async function api(req, env, route, origin) {
         const w = wh && wh.result || {}; let host = ''; try { host = new URL(w.url).host; } catch {}
         return ok({ version: VERSION, bundle: BUNDLE, rows: { users, proxies, events, shares, meta: metaN }, today: { req: tod.r, bytes: tod.b }, cron: Number(lc) || 0, announce: !!ann, maint: maint ? (maint === '1' ? '' : maint) : null, hook: { host, pending: w.pending_update_count || 0, err: w.last_error_message || '', errAt: (w.last_error_date || 0) * 1000, ok: !!w.url } }); }
       case 'a_fixhook': { O(); const r2 = await setup(env, origin); return ok({ hook: !!(r2.webhook && r2.webhook.ok), menu: !!(r2.menu && r2.menu.ok) }); }
+      case 'a_repair': { O(); return ok({ result: await repairAll(env, origin) }); }
+      case 'a_backup': { O(); await sendBackup(env, u.id, LANGS[u.lang] ? u.lang : 'en'); await ev(env, 'act:backup', { uid: u.id }); return ok(); }
       case 'a_export': { O(); // everything the bot knows, so a new database can be filled again (usage: last 30 days only)
-        const [users, proxies, shares, admins, channels, meta, usage] = await Promise.all([
-          all(env, 'SELECT id,name,joined,last,lang,banned,notify,extra FROM users ORDER BY id LIMIT 20000'), all(env, 'SELECT id,uid,name,url,enter,secret,created,fail,seen FROM proxies ORDER BY created LIMIT 20000'),
-          all(env, 'SELECT alias,pid,uid,salt,hash,created,uses FROM shares LIMIT 20000'), all(env, 'SELECT id FROM admins'), all(env, 'SELECT id,title FROM channels'),
-          all(env, "SELECT k,v FROM meta WHERE k LIKE 'off:%' OR k LIKE 'pl:%' OR k LIKE 'ver:%' OR k LIKE 'geo:%' OR k LIKE 'pm:%' OR k LIKE 'ps:%' OR k LIKE 'np:%' OR k='fjoff' LIMIT 40000"), all(env, 'SELECT pid,day,req,bytes FROM usage WHERE day>=? LIMIT 40000', ago(30))]);
+        const data = await exportData(env); const { users, proxies } = data;
         await ev(env, 'act:export', { uid: u.id, info: { users: users.length, proxies: proxies.length } });
-        return ok({ data: { app: 'bzgz-proxy-full', v: 1, ts: Date.now(), version: VERSION, users, proxies, shares, admins, channels, meta, usage } }); }
+        return ok({ data }); }
       case 'a_import': { O(); // one chunk (max 40 rows) of an export file; existing rows are never overwritten
         const rows = Array.isArray(b.rows) ? b.rows.slice(0, 40) : [], I = (x) => Math.max(0, Math.floor(Number(x) || 0)), st = [];
         const PU = /^https:\/\/tgp-[a-z0-9]{6}\.[a-z0-9-]+\.workers\.dev$/, PE = /^https:\/\/t\.me\/webproxy\?server=[^&]+&secret=[0-9a-f]{32}$/;

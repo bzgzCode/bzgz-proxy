@@ -43,3 +43,19 @@ Other endpoints: `/hook/<WH_SECRET>` (Telegram webhook), `/setup/<WH_SECRET>`, `
 | `ubot_del` | – | removes the bot and its webhook |
 
 `POST /r` (proxy → bot usage report) now answers `{x, u, dv, ip}`: `x=1` stop for `u` seconds, `dv` max devices, `ip` lanes per device.
+
+## 7.9.1 additions
+
+| route | who | notes |
+|---|---|---|
+| `a_repair` | owner | re-checks down proxies (8 per run) → `{result:{checked,fixed,still,told,more,list}}` |
+| `a_backup` | owner | sends data export + core + app + source link to the owner's bot chat |
+
+`POST /r` body now also carries `o` (moving average, ms, how long Telegram needed to open a socket). Bot commands for the owner: `/repair`, `/backup`.
+
+
+## 7.9.3 additions
+
+- `bulk_del` `{ids:[…≤10], token?, account?}` → `{done:[ids], failed:[ids]}`. Only the caller's own proxies. Without `token` only the panel data is removed; with it the Workers are deleted from Cloudflare first (already-gone Workers count as done).
+- `events` accepts `{k:'net'|'sec'|'act', before:<event id>}` → `{events:[{id,ts,pid,kind,info}], more}` (40 per page, newest first). `net` = outages, recoveries, quota warnings and errors of the caller.
+- `GET /app` sends `ETag` and honours `If-None-Match` (304).

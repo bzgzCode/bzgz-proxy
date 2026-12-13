@@ -14,7 +14,7 @@
 //  - dial to Telegram retries; lane back-pressure cap; per-IP and global lane caps; optional GEO allow-list
 //  - AES-CTR counter maths without BigInt; stream position is advanced synchronously (no ordering races)
 //  - frame reader tolerates frames split across WebSocket messages
-const VERSION = '6.4';
+const VERSION = '6.6';
 const enc = new TextEncoder();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -119,7 +119,13 @@ function openUp(url) {
     r.webSocket.accept(); return r.webSocket;
   });
 }
-// Hedged dial: attempt 1 now, attempt 2 after 1.2 s, attempt 3 after 2.8 s (or immediately when the previous one failed). First socket that opens wins, late ones are closed.
+// Moving average (ms) of how long Telegram's side needs to accept a socket; 0 = not measured yet. It sets how early a hedge starts and is reported to the bot.
+let UPMS = 0;
+const upNote = (ms) => { UPMS = UPMS ? Math.round(UPMS * 0.8 + ms * 0.2) : ms; M.o = UPMS; };
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+// Hedged dial: attempt 1 now, attempt 2 and 3 start while the first is still pending (immediately when the previous one failed). First socket that opens wins, late ones are closed.
+// The hedge delays adapt to the measured open time (about 2.5x and 5x the average, never below 350 / 900 ms); before the first measurement they are the old fixed 1.2 s and 2.8 s.
+// This shortens the tail (a stalled first attempt is replaced sooner); it does not change the time of a normal, healthy connect.
 function dial(dc, media) {
   const url = `https://kws${dc}${media ? '-1' : ''}.web.telegram.org/apiws`;
   return new Promise((resolve, reject) => {
@@ -129,14 +135,16 @@ function dial(dc, media) {
     const launch = () => {
       if (done || started >= 3) return;
       started++; pending++;
-      openUp(url).then((ws) => { if (done) { try { ws.close(1000); } catch {} } else { end(); resolve(ws); } }, (e) => { last = e; }).then(() => {
+      const t0 = Date.now();
+      openUp(url).then((ws) => { if (done) { try { ws.close(1000); } catch {} } else { upNote(Date.now() - t0); end(); resolve(ws); } }, (e) => { last = e; }).then(() => {
         pending--;
         if (done) return;
         if (started < 3) launch(); else if (!pending) { end(); reject(last); }
       });
     };
     launch();
-    timers.push(setTimeout(launch, 1200), setTimeout(launch, 2800), setTimeout(() => { if (!done) { end(); reject(new Error('timeout')); } }, 9000));
+    const h1 = UPMS ? clamp(UPMS * 2.5, 350, 1200) : 1200, h2 = UPMS ? clamp(UPMS * 5, 900, 2800) : 2800;
+    timers.push(setTimeout(launch, h1), setTimeout(launch, h2), setTimeout(() => { if (!done) { end(); reject(new Error('timeout')); } }, 9000));
   });
 }
 
@@ -148,7 +156,7 @@ function hotSeen(k) { HOT.set(k, (HOT.get(k) || 0) + 1); if (HOT.size > 12 || (H
 function specDial(key) { const [dc, m] = key.split('|'); const p = dial(Number(dc), m === '1'); p.catch(() => {}); return { key, p }; }
 
 /* ---------------- usage self-report ---------------- */
-const M = { r: 0, b: 0, t: 0 };
+const M = { r: 0, b: 0, t: 0, o: 0 };
 // Live settings pushed by the bot in the answer to every report: {x:1 stop, u:ttl s, dv:max devices, ip:lanes per device}. Clamped; expires by itself.
 let CFG = { x: 0, u: 0, dv: 0, ip: 0 };
 function setCfg(c) {
@@ -160,9 +168,10 @@ const stopped = () => !!(CFG.x && Date.now() < CFG.u);
 function tick(env, ctx, r = 0) {
   M.r += r;
   if (!env.REPORT || !env.PID || Date.now() - M.t < 300000 || (!M.r && !M.b)) return;
-  const body = JSON.stringify({ p: env.PID, k: env.SECRET, r: M.r, b: M.b });
+  const r0 = M.r, b0 = M.b, body = JSON.stringify({ p: env.PID, k: env.SECRET, r: r0, b: b0, o: M.o });
   M.r = 0; M.b = 0; M.t = Date.now();
-  ctx.waitUntil(fetch(env.REPORT, { method: 'POST', body, headers: { 'content-type': 'application/json' } }).then((x) => x.json()).then(setCfg).catch(() => {}));
+  // if the bot could not be reached, the counts go back so that usage is not lost; an answer we cannot read is just ignored
+  ctx.waitUntil(fetch(env.REPORT, { method: 'POST', body, headers: { 'content-type': 'application/json' } }).then((x) => x.json().then(setCfg, () => {}), () => { M.r += r0; M.b += b0; }));
 }
 
 /* ---------------- decoy: a small Persian blog, different for every hostname ---------------- */
