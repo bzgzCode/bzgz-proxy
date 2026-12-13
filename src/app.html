@@ -809,4 +809,21 @@ const u10=R.use;window.rUse=R.use=async function(){await u10();const b=$('#bkt')
  if(!$('#hint10'))b.insertAdjacentHTML('afterend',`<div class="hint10" id="hint10">${t('lg1')}</div>`)};
 })()}catch(e){console.error('7.10 module',e)}
 </script>
+<style id="pf">
+.pfp{width:92px;height:92px;border-radius:30px;object-fit:cover;display:block;margin:0 auto 12px;border:2px solid rgba(20,184,166,.55);box-shadow:0 12px 34px rgba(20,184,166,.28)}
+.pfu{color:var(--m);font-size:13px;margin:4px 0 0;direction:ltr}
+</style>
+<script>
+try{(()=>{
+/* 7.11.1: show the user's own Telegram profile photo and @username on the Me tab (taken from Telegram on this device; nothing is sent or stored) */
+const m11=R.me;R.me=window.rMe=async function(){await m11();
+ try{const u=window.Telegram?.WebApp?.initDataUnsafe?.user;if(!u)return;
+  const c=document.querySelector('#view .card .logo'),card=c&&c.closest('.card');if(!c||!card||card.querySelector('.pfp'))return;
+  const ph=String(u.photo_url||'');
+  if(/^https:\/\//.test(ph)){const im=new Image();im.className='pfp';im.alt='';im.referrerPolicy='no-referrer';im.decoding='async';
+   im.onload=()=>{c.replaceWith(im)};im.src=ph}
+  if(u.username&&!card.querySelector('.pfu')){const h=card.querySelector('h3');if(h)h.insertAdjacentHTML('afterend','<p class="pfu">@'+esc(u.username)+'</p>')}
+ }catch(e){}};
+})()}catch(e){console.error('7.11.1 module',e)}
+</script>
 </body></html>

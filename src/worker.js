@@ -4,7 +4,7 @@
 import PROXY_CODE from './core.html';
 import APP_HTML from './app.html';
 
-const VERSION = '7.11.0';
+const VERSION = '7.11.2';
 const BUNDLE = 'v15'; // bumped whenever the proxy code changes; users update their proxies themselves, nothing is ever pushed automatically
 // Wrapper placed in front of the unmodified proxy core: serves the private usage page at /_u/<secret>, everything else goes to the core.
 const WRAP = `import core from './core.js';
@@ -483,7 +483,7 @@ async function createProxies(env, origin, u, names, acc, token, loc) {
   if (((await one(env, 'SELECT COUNT(*) n FROM proxies WHERE uid=?', u.id)).n || 0) + names.length > 30) throw new Error('limit');
   try {
     for (const name of names) {
-      const id = 'tgp-' + rid(6), psec = hx(16), secret = rid(24), host = `${id}.${sub}.workers.dev`, link = `https://t.me/webproxy?server=${host}&secret=${psec}`;
+      const id = 'bzgz-' /* new proxies are named bzgz-xxxxxx; older tgp-xxxxxx ones keep working */ + rid(6), psec = hx(16), secret = rid(24), host = `${id}.${sub}.workers.dev`, link = `https://t.me/webproxy?server=${host}&secret=${psec}`;
       const d = await deploy(token, acc, id, { MTSECRET: psec, PID: id, SECRET: secret, REPORT: origin + '/r' }, { loc });
       await run(env, 'INSERT INTO proxies(id,uid,name,url,enter,secret,created) VALUES(?,?,?,?,?,?,?)', id, u.id, name, `https://${host}`, link, secret, Date.now());
       await metaSet(env, 'ver:' + id, BUNDLE);
@@ -1176,21 +1176,21 @@ async function api(req, env, route, origin) {
         if (await guard(env, u.id)) return bad('wait', 429);
         const d = b.data;
         if (!d || d.app !== 'bzgz-proxy' || !Array.isArray(d.proxies) || d.proxies.length > 30) return bad('badfile');
-        const ids = d.proxies.map((x) => String(x && x.id)).filter((x) => /^tgp-[a-z0-9]{6}$/.test(x));
+        const ids = d.proxies.map((x) => String(x && x.id)).filter((x) => /^(?:tgp|bzgz)-[a-z0-9]{6}$/.test(x));
         const have = ids.length ? await all(env, `SELECT id,uid FROM proxies WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids) : [];
         const owner = Object.fromEntries(have.map((r) => [r.id, r.uid]));
         let count = (await one(env, 'SELECT COUNT(*) n FROM proxies WHERE uid=?', u.id)).n || 0, add = 0, upd = 0, skip = d.proxies.length - ids.length;
         const st = [];
         for (const x of d.proxies) {
           const id = String(x && x.id);
-          if (!/^tgp-[a-z0-9]{6}$/.test(id)) continue;
+          if (!/^(?:tgp|bzgz)-[a-z0-9]{6}$/.test(id)) continue;
           const nm = cleanNames([x.name])[0], pm = {}, tg = String(x.tag || '').replace(/[<>|]/g, '').trim().slice(0, 16);
           if (x.fav) pm.f = 1; if (tg) pm.t = tg;
           let fresh = false;
           if (owner[id] === u.id) { if (nm) st.push(bind(env, 'UPDATE proxies SET name=? WHERE id=? AND uid=?', [nm, id, u.id])); upd++; }
           else if (owner[id] !== undefined) { skip++; continue; } // someone else's proxy
           else {
-            const url = String(x.url || ''), enter = String(x.enter || ''), secret = String(x.secret || ''), m = url.match(/^https:\/\/(tgp-[a-z0-9]{6}\.[a-z0-9-]+\.workers\.dev)$/), e2 = enter.match(/^https:\/\/t\.me\/webproxy\?server=([^&]+)&secret=([0-9a-f]{32})$/);
+            const url = String(x.url || ''), enter = String(x.enter || ''), secret = String(x.secret || ''), m = url.match(/^https:\/\/((?:tgp|bzgz)-[a-z0-9]{6}\.[a-z0-9-]+\.workers\.dev)$/), e2 = enter.match(/^https:\/\/t\.me\/webproxy\?server=([^&]+)&secret=([0-9a-f]{32})$/);
             if (!m || m[1].split('.')[0] !== id || !e2 || e2[1] !== m[1] || !/^[A-Za-z0-9]{24}$/.test(secret) || count >= 30) { skip++; continue; }
             st.push(bind(env, 'INSERT INTO proxies(id,uid,name,url,enter,secret,created) VALUES(?,?,?,?,?,?,?)', [id, u.id, nm || id, url, enter, secret, Number(x.created) || Date.now()]), bind(env, 'INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO NOTHING', ['ver:' + id, 'v4']));
             if (LOCS[x.loc]) st.push(bind(env, 'INSERT INTO meta(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', ['pl:' + id, x.loc]));
@@ -1251,16 +1251,16 @@ async function api(req, env, route, origin) {
         return ok({ data }); }
       case 'a_import': { O(); // one chunk (max 40 rows) of an export file; existing rows are never overwritten
         const rows = Array.isArray(b.rows) ? b.rows.slice(0, 40) : [], I = (x) => Math.max(0, Math.floor(Number(x) || 0)), st = [];
-        const PU = /^https:\/\/tgp-[a-z0-9]{6}\.[a-z0-9-]+\.workers\.dev$/, PE = /^https:\/\/t\.me\/webproxy\?server=[^&]+&secret=[0-9a-f]{32}$/;
+        const PU = /^https:\/\/(?:tgp|bzgz)-[a-z0-9]{6}\.[a-z0-9-]+\.workers\.dev$/, PE = /^https:\/\/t\.me\/webproxy\?server=[^&]+&secret=[0-9a-f]{32}$/;
         for (const x of rows) {
           if (!x || typeof x !== 'object') continue;
           if (b.t === 'users' && Number(x.id) > 0) st.push(bind(env, 'INSERT OR IGNORE INTO users(id,name,joined,last,lang,banned,notify,jchk,extra) VALUES(?,?,?,?,?,?,?,0,?)', [Number(x.id), String(x.name || 'User').slice(0, 60), I(x.joined), I(x.last), LANGS[x.lang] ? x.lang : null, x.banned ? 1 : 0, x.notify === 0 ? 0 : 1, x.extra ? String(x.extra).slice(0, 500) : null]));
-          else if (b.t === 'proxies' && /^tgp-[a-z0-9]{6}$/.test(String(x.id)) && PU.test(String(x.url)) && PE.test(String(x.enter)) && /^[A-Za-z0-9]{24}$/.test(String(x.secret)) && Number(x.uid) > 0) st.push(bind(env, 'INSERT OR IGNORE INTO proxies(id,uid,name,url,enter,secret,created,fail,seen) VALUES(?,?,?,?,?,?,?,0,?)', [String(x.id), Number(x.uid), String(x.name || x.id).slice(0, 40), String(x.url), String(x.enter), String(x.secret), I(x.created), I(x.seen)]));
-          else if (b.t === 'shares' && /^[a-z0-9-]{3,32}$/.test(String(x.alias)) && /^tgp-[a-z0-9]{6}$/.test(String(x.pid))) st.push(bind(env, 'INSERT OR IGNORE INTO shares(alias,pid,uid,salt,hash,created,uses) VALUES(?,?,?,?,?,?,?)', [String(x.alias), String(x.pid), Number(x.uid) || 0, String(x.salt || '').slice(0, 64), String(x.hash || '').slice(0, 128), I(x.created), I(x.uses)]));
+          else if (b.t === 'proxies' && /^(?:tgp|bzgz)-[a-z0-9]{6}$/.test(String(x.id)) && PU.test(String(x.url)) && PE.test(String(x.enter)) && /^[A-Za-z0-9]{24}$/.test(String(x.secret)) && Number(x.uid) > 0) st.push(bind(env, 'INSERT OR IGNORE INTO proxies(id,uid,name,url,enter,secret,created,fail,seen) VALUES(?,?,?,?,?,?,?,0,?)', [String(x.id), Number(x.uid), String(x.name || x.id).slice(0, 40), String(x.url), String(x.enter), String(x.secret), I(x.created), I(x.seen)]));
+          else if (b.t === 'shares' && /^[a-z0-9-]{3,32}$/.test(String(x.alias)) && /^(?:tgp|bzgz)-[a-z0-9]{6}$/.test(String(x.pid))) st.push(bind(env, 'INSERT OR IGNORE INTO shares(alias,pid,uid,salt,hash,created,uses) VALUES(?,?,?,?,?,?,?)', [String(x.alias), String(x.pid), Number(x.uid) || 0, String(x.salt || '').slice(0, 64), String(x.hash || '').slice(0, 128), I(x.created), I(x.uses)]));
           else if (b.t === 'admins' && Number(x.id) > 0) st.push(bind(env, 'INSERT OR IGNORE INTO admins(id) VALUES(?)', [Number(x.id)]));
           else if (b.t === 'channels' && /^(@[A-Za-z0-9_]{4,}|-?\d{5,})$/.test(String(x.id))) st.push(bind(env, 'INSERT OR IGNORE INTO channels(id,title) VALUES(?,?)', [String(x.id), String(x.title || '').slice(0, 80)]));
-          else if (b.t === 'meta' && /^((off|pl|ver|geo|pm|ps):tgp-[a-z0-9]{6}|np:\d+|fjoff)$/.test(String(x.k))) st.push(bind(env, 'INSERT OR IGNORE INTO meta(k,v) VALUES(?,?)', [String(x.k), String(x.v ?? '').slice(0, 300)]));
-          else if (b.t === 'usage' && /^tgp-[a-z0-9]{6}$/.test(String(x.pid)) && /^\d{4}-\d{2}-\d{2}$/.test(String(x.day))) st.push(bind(env, 'INSERT OR IGNORE INTO usage(pid,day,req,bytes) VALUES(?,?,?,?)', [String(x.pid), String(x.day), I(x.req), I(x.bytes)]));
+          else if (b.t === 'meta' && /^((off|pl|ver|geo|pm|ps):(?:tgp|bzgz)-[a-z0-9]{6}|np:\d+|fjoff)$/.test(String(x.k))) st.push(bind(env, 'INSERT OR IGNORE INTO meta(k,v) VALUES(?,?)', [String(x.k), String(x.v ?? '').slice(0, 300)]));
+          else if (b.t === 'usage' && /^(?:tgp|bzgz)-[a-z0-9]{6}$/.test(String(x.pid)) && /^\d{4}-\d{2}-\d{2}$/.test(String(x.day))) st.push(bind(env, 'INSERT OR IGNORE INTO usage(pid,day,req,bytes) VALUES(?,?,?,?)', [String(x.pid), String(x.day), I(x.req), I(x.bytes)]));
         }
         if (!['users', 'proxies', 'shares', 'admins', 'channels', 'meta', 'usage'].includes(b.t)) return bad('badfile');
         if (st.length) await env.DB.batch(st);

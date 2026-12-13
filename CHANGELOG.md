@@ -1,5 +1,13 @@
 # Changelog
 
+## 7.11.2
+
+- **New proxies are named `bzgz-xxxxxx`** (their link starts with `server=bzgz-…`). Older `tgp-xxxxxx` proxies keep working unchanged; backup/restore accepts both. Worker names are lowercase by Cloudflare's rules.
+
+## 7.11.1
+
+- **Me tab:** shows your own Telegram profile photo (and @username) instead of the initial letter. It comes from Telegram on your device; nothing is sent to the server or stored. Falls back to the letter when Telegram gives no photo.
+
 ## 7.11.0 (core v6.6 unchanged, bundle v15 — no proxy update needed)
 
 New
