@@ -1,5 +1,14 @@
 # Changelog
 
+## 7.12.0 (core v6.6 unchanged, bundle v15 — no proxy update needed)
+
+New
+- **Coloured bot buttons** (Bot API `style`: blue / green / red). Open-panel buttons are blue, create / repair / "add proxy" are green, delete / cancel / log out are red; back and navigation stay neutral. If Telegram ever rejects a colour, the message is sent again without colours, so colours cannot break a reply. Personal bots get the same colours.
+- **Faster panel start:** the profile and the proxy list are requested at the same time instead of one after the other, which saves one network round trip (with a 240 ms route, about 0.3 s) before the first screen. Phones with 4 or fewer cores (or 2 GB of memory or less) start in **Lite mode** until the person chooses; the switch is in Me > Theme and shows the real state.
+- Restoring a backup now strips `< > |` from proxy names (defence in depth; names were already escaped on display).
+
+Honest note: the lag fix is the saved round trip plus Lite mode on weak phones. The CSS cost of blur and glow could not be measured on a real phone here, so no speed-up figure is claimed.
+
 ## 7.11.2
 
 - **New proxies are named `bzgz-xxxxxx`** (their link starts with `server=bzgz-…`). Older `tgp-xxxxxx` proxies keep working unchanged; backup/restore accepts both. Worker names are lowercase by Cloudflare's rules.

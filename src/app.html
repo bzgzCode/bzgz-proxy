@@ -180,7 +180,8 @@ let S={user:{role:'user'}},P=[],BUNDLE='',cur='home',M=[],AC='stats';
 function applyLang(){document.documentElement.lang=LG;document.documentElement.dir=LG==='fa'?'rtl':'ltr';$('#lg').value=LG;document.querySelectorAll('[data-i]').forEach(e=>e.textContent=t(e.dataset.i))}
 function toast(x){const e=$('#toast');e.textContent=x;e.className='s';setTimeout(()=>e.className='',2600);tg?.HapticFeedback?.impactOccurred('light')}
 const errMsg=e=>{const m=e.message||'';return I[LG]['e_'+m]||I.en['e_'+m]?t('e_'+m):m};
-async function api(p,b={}){const r=await fetch('/api/'+p,{method:'POST',headers:{'content-type':'application/json','x-init':(tg&&tg.initData)||''},body:JSON.stringify(b)});const j=await r.json();if(!j.ok){const e=new Error(j.error||'cf');e.channels=j.channels;e.made=j.made;throw e}return j}
+let PRE=null; // boot prefetch: the list of proxies is requested together with the profile, not after it (one round trip saved before the first paint)
+async function api(p,b={}){if(p==='proxies'&&PRE){const x=PRE;PRE=null;if(Date.now()-x.t<20000){const v=await x.p;if(v)return v}}const r=await fetch('/api/'+p,{method:'POST',headers:{'content-type':'application/json','x-init':(tg&&tg.initData)||''},body:JSON.stringify(b)});const j=await r.json();if(!j.ok){const e=new Error(j.error||'cf');e.channels=j.channels;e.made=j.made;throw e}return j}
 const go=async f=>{try{await f()}catch(e){if(e.message==='join'){rJoin(e.broken);return}toast(errMsg(e))}};
 function rJoin(broken){closeM();view(`<div class="card" style="text-align:center"><h3 style="justify-content:center">💬 ${t('jT')}</h3><p style="color:var(--m);line-height:1.9">${t('jD')}</p>${broken?`<p class="pn">⚠️ ${t('jBroken')}</p>`:''}<button class="btn p" style="margin-top:10px" onclick="chkJoin()">${t('jChk')}</button><button class="btn p" style="background:rgba(255,255,255,.08);box-shadow:none" onclick="tg?tg.close():0">${t('close')||'OK'}</button></div>`)}
 async function chkJoin(){await go(async()=>{const r=await api('chk');if(r.join){toast(t('jNo'));rJoin(r.broken)}else{toast(t('jOk'));tg?.HapticFeedback?.notificationOccurred('success');show('home')}})}
@@ -312,7 +313,7 @@ async function auser(id){await go(async()=>{const r=await api('a_user',{id}),u=r
  `<div class="acts"><button class="btn s ${u.banned?'':'d'}" onclick="go(async()=>{await api('a_ban',{id:${u.id},ban:${!u.banned}});closeM();toast(t('doneT'))})">${u.banned?t('unban'):t('ban')}</button></div>`)})}
 
 /* ---------- boot ---------- */
-(async()=>{applyLang();await go(async()=>{S=await api('me');if(I[S.user.lang]){LG=S.user.lang;applyLang()}
+(async()=>{applyLang();PRE={t:Date.now(),p:api('proxies').catch(()=>null)};await go(async()=>{S=await api('me');if(I[S.user.lang]){LG=S.user.lang;applyLang()}
  if(S.join)return rJoin(S.broken);
  const h=location.hash.slice(1),al={create:'home',proxies:'use'},x=al[h]||h;show(R[x]?x:'home')})})();
 </script>
@@ -338,6 +339,8 @@ fav:['Favorite','علاقه‌مندی','Избранное'],hist:['History','�
 const ix={en:0,fa:1,ru:2};for(const k in D)for(const l in ix)I[l][k]=D[k][ix[l]];
 const f=(k,o)=>t(k).replace(/\{(\w+)\}/g,(_,x)=>o[x]);
 const store=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){}};
+const WEAK=(navigator.hardwareConcurrency>0&&navigator.hardwareConcurrency<=4)||(navigator.deviceMemory>0&&navigator.deviceMemory<=2); // weak phones start in lite mode (until the person picks); the choice is in Me > Theme
+const isLite=()=>{const l=store('lite');return l==null?WEAK:l=='1'};
 /* theme + lite */
 const css=document.createElement('style');css.textContent=`html[data-th=light]{--bg:#eef3f6;--cd:rgba(255,255,255,.92);--bd:#d3dee5;--t:#10212b;--m:#587080;--in:#f3f7f9}
 html[data-th=light] body{background:linear-gradient(180deg,#e4eef3,#f4f8fa);background-attachment:fixed}
@@ -350,7 +353,7 @@ html.lite *,html.lite{animation:none!important;transition:none!important}html.li
 .star{cursor:pointer;margin-inline-start:auto;font-size:18px;background:none;border:0;color:var(--m);padding:0 4px}.star.on{color:#fbbf24}
 .ck{display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--bd);font-size:13.5px}.ck:last-child{border:0}.ev{padding:9px 0;border-bottom:1px solid var(--bd);font-size:13px;color:var(--m)}.ev b{color:var(--t)}
 .pb{display:inline-block;padding:2px 9px;border-radius:99px;font-size:11.5px;background:var(--in);border:1px solid var(--bd);margin-inline-end:4px}`;document.head.appendChild(css);
-const applyTh=()=>{const v=store('th')||'auto',d=v=='auto'?(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'):v;document.documentElement.dataset.th=d;document.documentElement.classList.toggle('lite',store('lite')=='1');
+const applyTh=()=>{const v=store('th')||'auto',d=v=='auto'?(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'):v;document.documentElement.dataset.th=d;document.documentElement.classList.toggle('lite',isLite());
  const m=document.querySelector('meta[name=theme-color]');if(m)m.content=d=='light'?'#e4eef3':'#0a0f28';try{tg?.setHeaderColor(d=='light'?'#e4eef3':'#0a0f28');tg?.setBackgroundColor(d=='light'?'#e4eef3':'#0a0f28')}catch(e){}};applyTh();
 window.setTh=v=>{store('th',v);applyTh();R.me()};window.setLite=v=>{store('lite',v?'1':'0');applyTh()};
 /* helpers */
@@ -390,7 +393,7 @@ async function rMe2(){const u=S.user,pr=(await api('prefs')).prefs,th=store('th'
  view(`<div class="card" style="text-align:center"><div class="logo" style="width:72px;height:72px;font-size:32px;margin:0 auto 12px">${esc((u.name||'?')[0])}</div><h3 style="justify-content:center;margin:0">${esc(u.name)}</h3><p style="color:var(--m);margin:6px 0 0">ID ${u.id} · ${t('joined')} ${fD(u.joined)}</p></div>
  <div class="card"><h3>🔔 ${t('notif')}</h3><div class="row"><span>${t('notif')}</span><input type="checkbox" style="width:22px;height:22px;margin:0" ${u.notify?'checked':''} onchange="api('settings',{notify:this.checked}).then(()=>toast(t('doneT')))"></div>
   ${['down','quota','sec'].map(k=>`<div class="row"><span>${t('nt_'+k)}</span><input type="checkbox" style="width:22px;height:22px;margin:0" ${pr[k]?'checked':''} onchange="setPref('${k}',this.checked)"></div>`).join('')}</div>
- <div class="card"><h3>🎨 ${t('thm')}</h3><div class="tg">${[['auto','thA'],['dark','thD'],['light','thL']].map(x=>`<span class="pill ${th==x[0]?'on':''}" onclick="setTh('${x[0]}')">${t(x[1])}</span>`).join('')}</div><div class="row"><span>${t('lite')}</span><input type="checkbox" style="width:22px;height:22px;margin:0" ${store('lite')=='1'?'checked':''} onchange="setLite(this.checked)"></div></div>
+ <div class="card"><h3>🎨 ${t('thm')}</h3><div class="tg">${[['auto','thA'],['dark','thD'],['light','thL']].map(x=>`<span class="pill ${th==x[0]?'on':''}" onclick="setTh('${x[0]}')">${t(x[1])}</span>`).join('')}</div><div class="row"><span>${t('lite')}</span><input type="checkbox" style="width:22px;height:22px;margin:0" ${isLite()?'checked':''} onchange="setLite(this.checked)"></div></div>
  <div class="card"><div class="row" onclick="secM()" style="cursor:pointer"><span>🛡️ ${t('sc')}</span><span>›</span></div><div class="row" onclick="bkM()" style="cursor:pointer"><span>💾 ${t('bk')}</span><span>›</span></div><div class="row" onclick="actM()" style="cursor:pointer"><span>🕘 ${t('act')}</span><span>›</span></div></div>`+
  (u.role!='user'?`<button class="btn p" onclick="show('admin')">🛠️ ${t('adm')}</button>`:''))}
 window.setPref=async(k,v)=>{await go(async()=>{const pr=(await api('prefs')).prefs;pr[k]=v;await api('prefs',{set:pr});toast(t('doneT'))})};
