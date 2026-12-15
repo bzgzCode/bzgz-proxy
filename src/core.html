@@ -124,7 +124,7 @@ let UPMS = 0;
 const upNote = (ms) => { UPMS = UPMS ? Math.round(UPMS * 0.8 + ms * 0.2) : ms; M.o = UPMS; };
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // Hedged dial: attempt 1 now, attempt 2 and 3 start while the first is still pending (immediately when the previous one failed). First socket that opens wins, late ones are closed.
-// The hedge delays adapt to the measured open time (about 2.5x and 5x the average, never below 350 / 900 ms); before the first measurement they are the old fixed 1.2 s and 2.8 s.
+// The hedge delays adapt to the measured open time (about 2x and 4x the average, never below 250 / 650 ms); before the first measurement they are a fixed 700 ms and 1.6 s, so a stalled first attempt on a cold worker is replaced sooner.
 // This shortens the tail (a stalled first attempt is replaced sooner); it does not change the time of a normal, healthy connect.
 function dial(dc, media) {
   const url = `https://kws${dc}${media ? '-1' : ''}.web.telegram.org/apiws`;
@@ -143,7 +143,7 @@ function dial(dc, media) {
       });
     };
     launch();
-    const h1 = UPMS ? clamp(UPMS * 2, 250, 900) : 1200, h2 = UPMS ? clamp(UPMS * 4, 650, 2200) : 2800;
+    const h1 = UPMS ? clamp(UPMS * 2, 250, 900) : 700, h2 = UPMS ? clamp(UPMS * 4, 650, 2200) : 1600;
     timers.push(setTimeout(launch, h1), setTimeout(launch, h2), setTimeout(() => { if (!done) { end(); reject(new Error('timeout')); } }, 9000));
   });
 }
