@@ -14,7 +14,7 @@
 //  - dial to Telegram retries; lane back-pressure cap; per-IP and global lane caps; optional GEO allow-list
 //  - AES-CTR counter maths without BigInt; stream position is advanced synchronously (no ordering races)
 //  - frame reader tolerates frames split across WebSocket messages
-const VERSION = '6.6';
+const VERSION = '6.8';
 const enc = new TextEncoder();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -143,7 +143,7 @@ function dial(dc, media) {
       });
     };
     launch();
-    const h1 = UPMS ? clamp(UPMS * 2.5, 350, 1200) : 1200, h2 = UPMS ? clamp(UPMS * 5, 900, 2800) : 2800;
+    const h1 = UPMS ? clamp(UPMS * 2, 250, 900) : 1200, h2 = UPMS ? clamp(UPMS * 4, 650, 2200) : 2800;
     timers.push(setTimeout(launch, h1), setTimeout(launch, h2), setTimeout(() => { if (!done) { end(); reject(new Error('timeout')); } }, 9000));
   });
 }
@@ -262,7 +262,7 @@ function lane(id,first){
  function retry(){
   if(L.open||L.done||closed)return;
   if(++L.tries>3){if(++fails>=6)shutdown();else finish();return}
-  setTimeout(dial,[0,250,700,1500][L.tries])}
+  setTimeout(dial,[0,180,500,1100][L.tries])}
  // A handshake that hangs (lossy mobile network) never errors, so we race a second and third socket instead of waiting for the timeout: first one open wins.
  function dial(){
   if(L.done||closed||L.open)return;
@@ -280,7 +280,7 @@ function lane(id,first){
  dial()}
 function frame(t,id,f){
  if(t===16){
-  if(SESS&&POOL&&f.length===9&&f[0]===16&&!(f[1]|f[2]|f[3])&&!(f[4]|f[5]|f[6])&&f[7]===1&&f[8]===1){sess=SESS;lastUse=Date.now();toApp(Uint8Array.of(17,0,0,0,0,0,0,0).buffer);warm();warm();return}
+  if(SESS&&POOL&&f.length===9&&f[0]===16&&!(f[1]|f[2]|f[3])&&!(f[4]|f[5]|f[6])&&f[7]===1&&f[8]===1){sess=SESS;lastUse=Date.now();toApp(Uint8Array.of(17,0,0,0,0,0,0,0).buffer);warm();warm();warm();return}
   hello(f);return}
  if(t===6||id===0)return;
  var L=lanes[id];
@@ -293,6 +293,7 @@ P.onmessage=function(e){var d=e&&e.data!==undefined?e.data:e;
  if(typeof d==='string'){try{var c=JSON.parse(d);if(c&&c.t==='close')shutdown()}catch(x){}return}
  var u=view(d);if(u)split(u)};
 setInterval(function(){if(!closed&&sess){ctl({t:'traffic',up:up,down:down});up=0;down=0}},5000);
+if(SESS&&POOL){sess=SESS;lastUse=Date.now();warm();warm();warm()}
 ctl({t:'tproxy-android-init',v:1,nonce:nonce});
 })();`;
 async function bridge(cfg, host, env) {
@@ -300,7 +301,7 @@ async function bridge(cfg, host, env) {
   const boot = await mint(cfg, 'b', 120000), fast = !!env && String(env.FASTBRIDGE) !== '0';
   const csp = `default-src 'none'; base-uri 'none'; child-src 'none'; connect-src 'self' wss://${host}; font-src 'none'; form-action 'none'; frame-ancestors http://127.0.0.1:*; frame-src 'none'; img-src 'none'; manifest-src 'none'; media-src 'none'; object-src 'none'; script-src 'nonce-${nonce}'; style-src 'none'; worker-src 'none'; sandbox allow-same-origin allow-scripts`;
   const title = site(host.split(':')[0]).name;
-  const page = `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body><script nonce="${nonce}">${BRIDGE.replace('__BOOT__', JSON.stringify(boot)).replace('__SESS__', JSON.stringify(fast ? await mint(cfg, 's', 24 * 3600e3) : '')).replace('__POOL__', fast ? '2' : '0')}</script></body></html>`;
+  const page = `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body><script nonce="${nonce}">${BRIDGE.replace('__BOOT__', JSON.stringify(boot)).replace('__SESS__', JSON.stringify(fast ? await mint(cfg, 's', 24 * 3600e3) : '')).replace('__POOL__', fast ? '3' : '0')}</script></body></html>`;
   return html(200, page, { 'content-security-policy': csp, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-dns-prefetch-control': 'off' });
 }
 

@@ -4,7 +4,7 @@
 import PROXY_CODE from './core.html';
 import APP_HTML from './app.html';
 
-const VERSION = '7.12.0';
+const VERSION = '7.17.0';
 const BUNDLE = 'v15'; // bumped whenever the proxy code changes; users update their proxies themselves, nothing is ever pushed automatically
 // Wrapper placed in front of the unmodified proxy core: serves the private usage page at /_u/<secret>, everything else goes to the core.
 const WRAP = `import core from './core.js';
@@ -643,6 +643,18 @@ async function pingText(env, L, uid) {
   const ol = await metaMany(env, ps.map((p) => 'ol:' + p.id)), meas = ps.map((p) => ({ p, o: olOf(ol['ol:' + p.id]) })).filter((x) => x.o).map((x) => `⏱ ${esc(x.p.name)}: ${x.o.o} ms${x.o.o > 600 ? ' ⚠️' : ''}`);
   return `${ut(L, 'pngHdr')}\n\n${rows.join('\n')}${meas.length ? `\n\n${ut(L, 'pngOpen')}\n${meas.join('\n')}${meas.some((m) => m.includes('⚠️')) ? `\n${ut(L, 'pngSlow')}` : ''}` : ''}\n\n<i>${ut(L, 'pngNote')}</i>`;
 }
+
+async function bestProxy(env, L, uid) {
+  const ps = (await myProxies(env, uid)).slice(0, 12);
+  if (!ps.length) return { text: tr(L, 'noProx'), kb: back(L) };
+  const rows = await Promise.all(ps.map(async (p) => { const t0 = Date.now(); const ok = await fetch(p.url + '/health', { headers: { 'x-k': p.secret }, signal: AbortSignal.timeout(5000) }).then((x) => x.ok).catch(() => false); return { p, ok, ms: ok ? Date.now() - t0 : 1e9 }; }));
+  rows.sort((a, b) => a.ms - b.ms);
+  const best = rows.find((r) => r.ok);
+  const lines = rows.map((r, i) => `${best && r.p.id === best.p.id ? '👑' : r.ok ? '🟢' : '🔴'} ${esc(r.p.name)} — ${r.ok ? r.ms + ' ms' : '—'}`);
+  const head = L === 'fa' ? '⚡ <b>سریع‌ترین پروکسی تو</b>' : L === 'ru' ? '⚡ <b>Ваш самый быстрый прокси</b>' : '⚡ <b>Your fastest proxy</b>';
+  const note = L === 'fa' ? 'تاج یعنی الان بهترینه؛ روش بزن و وصل شو. برای پینگ واقعی گوشی، تست پینگ پنل رو هم بزن.' : 'The crown is the best right now; tap it and connect.';
+  return { text: `${head}\n\n${lines.join('\n')}\n\n<i>${note}</i>`, kb: back(L, [...(best ? [[{ text: '👑 ' + best.p.name, url: best.p.enter }]] : []), [{ text: '🔄', callback_data: 'best' }]]) };
+}
 async function linksText(env, L, uid) {
   const ps = (await myProxies(env, uid)).slice(0, 12);
   if (!ps.length) return tr(L, 'noProx');
@@ -669,8 +681,9 @@ const faqOf = (L) => FAQ[L] || FAQ.en;
 const faqKb = (L) => back(L, faqOf(L).map(([q], i) => [{ text: q, callback_data: 'fq:' + i }]));
 const home = (L, o, adm) => ({ inline_keyboard: [
   [{ text: tr(L, 'bNew'), callback_data: 'new' }, { text: tr(L, 'bPanel'), web_app: { url: `${o}/app` } }],
-  [{ text: tr(L, 'bList'), callback_data: 'list' }, { text: ut(L, 'bUsg'), callback_data: 'usg' }],
-  [{ text: ut(L, 'bPng'), callback_data: 'png' }, { text: ut(L, 'bLnk'), callback_data: 'lnk' }],
+  [{ text: L === 'fa' ? '⚡ سریع‌ترین پروکسی من' : L === 'ru' ? '⚡ Мой самый быстрый прокси' : '⚡ My fastest proxy', callback_data: 'best' }],
+  [{ text: tr(L, 'bList'), callback_data: 'list' }, { text: ut(L, 'bLnk'), callback_data: 'lnk' }],
+  [{ text: ut(L, 'bPng'), callback_data: 'png' }, { text: ut(L, 'bUsg'), callback_data: 'usg' }],
   [{ text: tr(L, 'bKit'), callback_data: 'kit' }, { text: tr(L, 'bUse'), callback_data: 'use' }],
   [{ text: ut(L, 'bUbm'), web_app: { url: `${o}/app#me` } }, { text: tr(L, 'bProfile'), callback_data: 'profile' }],
   [{ text: ut(L, 'bPgd'), callback_data: 'pgd' }, { text: ut(L, 'bLcg'), callback_data: 'lcg' }],
@@ -919,6 +932,7 @@ async function onCallback(env, origin, q, u, L) {
   else if (act === 'wn') { text = ut(L, 'wnText'); kb = back(L); }
   else if (act === 'lnk') { text = await linksText(env, L, u.id); kb = back(L); }
   else if (act === 'usg') { text = await usageText(env, L, u.id); kb = back(L); }
+  else if (act === 'best') { await tg(env, 'answerCallbackQuery', { callback_query_id: q.id, text: '⏳' }); const v = await bestProxy(env, L, u.id); text = v.text; kb = v.kb; }
   else if (act === 'png') { await tg(env, 'answerCallbackQuery', { callback_query_id: q.id, text: '⏳' }); text = await pingText(env, L, u.id); kb = back(L, [[{ text: '🔄', callback_data: 'png' }]]); }
   else if (act === 'adm' && r !== 'user') { text = await admText(env, L); kb = admKb(L, origin, r === 'owner'); }
   else if (act === 'rep' && r === 'owner') { await tg(env, 'answerCallbackQuery', { callback_query_id: q.id, text: '⏳' }); text = repText(L, await repairAll(env, origin)); kb = back(L, [[{ text: ut(L, 'bRep'), callback_data: 'rep' }], [{ text: ut(L, 'bAdm'), callback_data: 'adm' }]]); }
@@ -1100,6 +1114,28 @@ async function api(req, env, route, origin) {
         await afterDeploy(env, token, acc, p, loc, d.placed);
         await ev(env, 'sec:rotate', { uid: u.id, pid: p.id });
         return ok({ enter: link });
+      }
+      case 'domain': { // attach the user's own domain automatically: token + hostname in, custom domain + new link out
+        const p = await one(env, 'SELECT * FROM proxies WHERE id=? AND uid=?', b.id, u.id);
+        if (!p) return bad('notfound', 404);
+        const host = String(b.domain || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+        if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(host) || host.endsWith('.workers.dev')) return bad('domain');
+        const token = fixTok(b.token); if (token.length < 20) return bad('creds');
+        const acc = await resolveAccount(token, String(b.account || '').trim());
+        let zone = null, parts = host.split('.');
+        for (let i = 0; i < parts.length - 1 && !zone; i++) {
+          const name = parts.slice(i).join('.');
+          const zs = await cf(token, 'GET', `/zones?name=${encodeURIComponent(name)}&account.id=${acc}`).catch(() => []);
+          if (Array.isArray(zs) && zs.length) zone = zs[0];
+        }
+        if (!zone) return bad('nozone');
+        await cf(token, 'PUT', `/accounts/${acc}/workers/domains`, { hostname: host, service: p.id, zone_id: zone.id, environment: 'production' });
+        const psec = new URL(p.enter).searchParams.get('secret');
+        const link = `https://t.me/webproxy?server=${host}&secret=${psec}`;
+        await run(env, 'UPDATE proxies SET url=?, enter=?, fail=0 WHERE id=?', 'https://' + host, link, p.id);
+        await metaSet(env, 'dm:' + p.id, host);
+        await ev(env, 'act:domain', { uid: u.id, pid: p.id, info: { host } });
+        return ok({ enter: link, domain: host });
       }
       case 'power': { // pause / resume = switch the worker's workers.dev address off / on (reversible, nothing is deleted)
         const p = await one(env, 'SELECT * FROM proxies WHERE id=? AND uid=?', b.id, u.id);

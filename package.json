@@ -1,9 +1,11 @@
 {
   "name": "bzgz-proxy",
-  "version": "7.12.0",
+  "version": "7.17.0",
   "private": true,
   "license": "MIT",
-  "engines": { "node": ">=18" },
+  "engines": {
+    "node": ">=22"
+  },
   "description": "Telegram bot + mini app that deploys personal Telegram proxies to each user's own Cloudflare account",
   "scripts": {
     "dev": "wrangler dev",
@@ -11,5 +13,7 @@
     "test": "node --no-warnings test/e2e.mjs src/core.html && BZGZ_WRAP=src/worker.js node --no-warnings test/e2e.mjs src/core.html && node --no-warnings test/bridge.mjs src/core.html",
     "db:init": "wrangler d1 execute bzgz-proxy --remote --file=schema.sql"
   },
-  "devDependencies": { "wrangler": "^4" }
+  "devDependencies": {
+    "wrangler": "^4"
+  }
 }

@@ -1,5 +1,19 @@
 # Changelog
 
+## 7.16.0
+- ⚡ My fastest proxy: one tap in the bot checks every proxy, crowns the fastest right now and gives a one-tap connect button. Home keyboard reordered so create, panel and fastest come first.
+
+## 7.15.0
+- Custom domain, automatic: in the panel tap Domain on a proxy, enter your hostname and a one-time Cloudflare token, and the bot finds the zone, attaches the Workers custom domain and hands back the new link. The token is never stored. The domain must be in the same Cloudflare account and the token needs Workers + DNS edit permission.
+
+## 7.14.0 (core v6.8)
+- Core: warm lanes now start the moment the bridge page loads, in parallel with the app's own startup wait, instead of after HELLO. The first lane is already open when Telegram asks for it, which removes the WebSocket handshake from the first connection.
+
+## 7.13.0 (core v6.7)
+- Core: three warm lanes instead of two, earlier adaptive hedge (250/650 ms floor) and faster lane retries, so a stalled connection is replaced sooner. This shortens bad-tail connects; it does not change the phone-to-Cloudflare route, which is most of Telegram's ping.
+- Panel: clearer Persian explanation on the home screen, larger touch targets and calmer cards.
+- Cleanup: README version synced to the release, Node 22 everywhere, package-lock.json added.
+
 ## 7.12.0 (core v6.6 unchanged, bundle v15 — no proxy update needed)
 
 New

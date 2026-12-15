@@ -133,7 +133,7 @@
 
 ## شروع سریع
 
-**لازم داری:** Node.js 18 به بالا، یک اکانت کلودفلر، توکن ربات از [@BotFather](https://t.me/BotFather) و آیدی عددی تلگرامت (از [@userinfobot](https://t.me/userinfobot)).
+**لازم داری:** Node.js 22 به بالا، یک اکانت کلودفلر، توکن ربات از [@BotFather](https://t.me/BotFather) و آیدی عددی تلگرامت (از [@userinfobot](https://t.me/userinfobot)).
 
 </div>
 

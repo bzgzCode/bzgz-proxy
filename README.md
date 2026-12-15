@@ -21,7 +21,13 @@ No VPS, no server to maintain, nothing to install.
 
 ---
 
-## ✨ What's new in 7.11
+## ✨ What's new in 7.12
+
+- 🎨 **Coloured bot buttons** (blue / green / red), with automatic fallback if Telegram rejects a colour.
+- ⚡ **Faster panel start:** profile and proxy list load together; weak phones start in Lite mode.
+- 🛡️ Restoring a backup strips risky characters from proxy names.
+
+### 7.11
 
 - 📍 **12 more locations** (23 fixed + Smart), grouped picker, and a plain explanation of what a location changes.
 - 📡 Phone ping also shows proxy→Telegram time per location and names the best one.
@@ -131,7 +137,7 @@ Most of the delay is your ISP's route to Cloudflare, which no proxy can change. 
 
 ## Quick start
 
-**You need:** Node.js 18+, a Cloudflare account, a bot token from [@BotFather](https://t.me/BotFather), and your numeric Telegram id (from [@userinfobot](https://t.me/userinfobot)).
+**You need:** Node.js 22+, a Cloudflare account, a bot token from [@BotFather](https://t.me/BotFather), and your numeric Telegram id (from [@userinfobot](https://t.me/userinfobot)).
 
 ```bash
 git clone https://github.com/bzgzCode/bzgz-proxy && cd bzgz-proxy
