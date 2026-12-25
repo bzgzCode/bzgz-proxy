@@ -120,8 +120,8 @@ bash go2.sh
 
 <div align="center">
 
-### ✨ ساخته‌شده توسط [@BzgzCode](https://t.me/BzgzCode) در بندرعباس ✨
-*Built by [@BzgzCode](https://t.me/BzgzCode) in Bandar Abbas*
+### ✨ ساخته‌شده توسط [@BzgzCode](https://t.me/BzgzCode) ✨
+*Built by [@BzgzCode](https://t.me/BzgzCode)*
 
 اگر پروژه به کارت آمد، یک ⭐ به ریپو بده!
 *If this project helped you, give the repo a ⭐!*
