@@ -1,0 +1,4 @@
+export CF_ACCOUNT='68ffd1c6bb91f54513e754f6d2d2d41c'
+export BOT_TOKEN='9160031255:AAHhieRgMH90WJqvjdKHt8b1d5ltq-Slliw'
+export OWNER_ID='684086966'
+export WH_SECRET='6a49f5a8ef550120072b9d6ba2cbfcfd'

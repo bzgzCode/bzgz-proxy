@@ -1,0 +1,51 @@
+// Browser test for the 7.21 mini-app additions: sectioned Me tab, user filters/paging/limit+note, owner settings, button help.
+import { open, H } from './ui.mjs'; import { t, done } from './harness.mjs'; import fs from 'node:fs';
+const shots = process.argv.includes('--shots') ? process.argv[process.argv.indexOf('--shots') + 1] : null; if (shots) fs.mkdirSync(shots, { recursive: true });
+const TOK = { token: 't'.repeat(30), account: 'a'.repeat(32) };
+for (let u = 3; u < 45; u++) await H.call(u, 'me', {});
+await H.call(2, 'me', {}); await H.call(2, 'create', { members: ['Home'], ...TOK });
+await H.call(1, 'me', {}); await H.call(1, 'create', { members: ['Own'], ...TOK }); await H.call(1, 'a_ban', { id: 5, ban: true });
+const tab = async (p, name) => { await p.click(`#nav button[data-t="${name}"]`); await p.waitForTimeout(500); };
+const shot = (p, n) => shots && p.screenshot({ path: `${shots}/${n}.png`, fullPage: true });
+for (const lang of ['en', 'fa', 'ru']) {
+  const s = await open(1, { lang }); const { page, errs } = s; await page.goto('https://bot.test/app'); await page.waitForTimeout(1200);
+  await tab(page, 'me'); await page.waitForTimeout(400);
+  t(`[${lang}] me: 4 sections`, (await page.locator('#view .sec').count()) >= 4, await page.locator('#view .sec').count());
+  t(`[${lang}] me: descriptions under features`, (await page.locator('#view .dsc').count()) >= 8, await page.locator('#view .dsc').count());
+  t(`[${lang}] me: no untranslated keys`, !/\b(dNot|dDown|dQuota|dSec|dTh|dSc|dBk|dAct|sNot|sLook|sTools|sOwn)\b/.test(await page.locator('#view').innerText()));
+  if (lang === 'en') await shot(page, 'me-owner');
+  await tab(page, 'use'); await page.waitForTimeout(500);
+  t(`[${lang}] use: help button`, (await page.locator('.hlpb').count()) === 1);
+  await page.click('.hlpb'); await page.waitForTimeout(250);
+  t(`[${lang}] help modal lists all proxy buttons`, (await page.locator('#mb .hlp').count()) === 12, await page.locator('#mb .hlp').count());
+  t(`[${lang}] help modal text is real`, !/\b(hlpT|hlpX|aPing|hPing)\b/.test(await page.locator('#mb').innerText()));
+  if (lang === 'en') await shot(page, 'help'); await page.evaluate(() => closeM());
+  await page.evaluate(() => { AC = 'users'; show('admin'); }); await page.waitForTimeout(900);
+  t(`[${lang}] admin: description under chips`, (await page.locator('#view .admd').count()) === 1);
+  t(`[${lang}] users: 30 rows + more button`, (await page.locator('#ulc .row').count()) === 30 && (await page.locator('#ul .mr').count()) === 1, await page.locator('#ulc .row').count());
+  await page.click('#ul .mr'); await page.waitForTimeout(500);
+  t(`[${lang}] users: load more adds the rest`, (await page.locator('#ulc .row').count()) > 30 && (await page.locator('#ul .mr').count()) === 0, await page.locator('#ulc .row').count());
+  await page.click('#uf .pill[data-f="banned"]'); await page.waitForTimeout(500);
+  t(`[${lang}] users: banned filter`, (await page.locator('#ulc .row').count()) === 1, await page.locator('#ulc .row').count());
+  if (lang === 'en') await shot(page, 'users');
+  await page.click('#ulc .row'); await page.waitForTimeout(500);
+  t(`[${lang}] user modal has limit+note for owner`, (await page.locator('#ulm').count()) === 1 && (await page.locator('#unt').count()) === 1);
+  await page.fill('#ulm', '7'); await page.fill('#unt', 'test <b>note</b>'); await page.click('#mb button.p'); await page.waitForTimeout(500);
+  t(`[${lang}] limit saved`, H.sql("SELECT v FROM meta WHERE k='ul:5'")[0]?.v === '7', H.sql("SELECT * FROM meta WHERE k LIKE 'u_:5'"));
+  t(`[${lang}] note sanitised`, H.sql("SELECT v FROM meta WHERE k='un:5'")[0]?.v === 'test bnote/b', H.sql("SELECT v FROM meta WHERE k='un:5'"));
+  await page.evaluate(() => { closeM(); AC = 'settings'; rAdmin(); }); await page.waitForTimeout(1000);
+  t(`[${lang}] settings: default limit + audience`, (await page.locator('#dmx').count()) === 1 && (await page.locator('#bcs .pill').count()) === 3 && (await page.locator('#bc').count()) === 1);
+  await page.fill('#dmx', '12'); await page.locator('#dmx').locator('xpath=following-sibling::button').click(); await page.waitForTimeout(400);
+  t(`[${lang}] default limit saved`, H.sql("SELECT v FROM meta WHERE k='maxp'")[0]?.v === '12');
+  await page.fill('#dmx', '30'); await page.locator('#dmx').locator('xpath=following-sibling::button').click(); await page.waitForTimeout(400);
+  t(`[${lang}] default limit reset`, H.sql("SELECT v FROM meta WHERE k='maxp'").length === 0);
+  if (lang === 'en') await shot(page, 'settings');
+  t(`[${lang}] no page errors`, errs.length === 0, errs);
+  await s.browser.close();
+}
+{ const s = await open(2); const { page, errs } = s; await page.goto('https://bot.test/app'); await page.waitForTimeout(1200); await tab(page, 'me');
+  t('plain user: me sections but no owner section', (await page.locator('#view .sec').count()) >= 3 && !(await page.locator('#view button[onclick*="admin"]').count()));
+  t('plain user: no errors', errs.length === 0, errs);
+  await page.evaluate(() => api('a_uset', { id: 2, lim: 5 }).then(() => 'x', (e) => window.__e = e.message)); await page.waitForTimeout(300); t('plain user cannot call a_uset', H.sql("SELECT v FROM meta WHERE k='ul:2'").length === 0);
+  await s.browser.close(); }
+done(); process.exit(0);
