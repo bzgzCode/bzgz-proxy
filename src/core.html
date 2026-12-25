@@ -1,6 +1,18 @@
-// Bzgz WEB Proxy core v6 — Telegram "WEB proxy" (protocol v1, websocket-lanes carrier) on Cloudflare Workers.
+// Bzgz WEB Proxy core v7.1 — Telegram "WEB proxy" (protocol v1, websocket-lanes carrier) on Cloudflare Workers.
 // Env: MTSECRET (32 hex, optional "dd" prefix) | PID, SECRET, REPORT (usage self-report + keyed health check)
 // Optional env: GEO ("IR,DE" = allowed countries) | LANES_PER_IP (default 1024) | MAX_LANES (default 2000)
+//
+// «بهینه‌سازی برای شرایط ایران» (Iran optimization, on by default, IRAN=0 disables): tuned for high latency,
+// packet loss and operator variance — 8 warm lanes instead of 6, earlier dial hedges, faster keepalive and
+// dead-path abandonment, shorter pre-connection grace and spec refresh. All within Cloudflare's rules.
+// What is new in v7.1 — ready connection (option 1): warm lanes are keepalive-checked, self-healing and
+// rotated with staggered lifetimes, refilled immediately when the phone comes back online, and the freshest
+// lane is handed to the app; a still-dialing pre-connection is raced against a fresh dial instead of waited on.
+// What is new in v7.0 — «روش معکوس پروکسی» (Reverse Proxy Method), all within Cloudflare's rules:
+//  - reverse order: warm lanes pre-connect to Telegram first and the MTProto init is sent upstream immediately,
+//    before the client's first data packet, so no round trip is wasted waiting
+//  - two most likely DCs are pre-dialed in parallel per warm lane; the matching socket wins, the other is closed
+//  - handshake keys are imported in parallel; earlier dial hedges; 6 warm bridge lanes
 //
 // What is new in v5 (stability on mobile networks):
 //  - the Telegram-side dial is hedged: a second and third attempt start while the first is still pending, the first socket that opens wins
@@ -14,7 +26,8 @@
 //  - dial to Telegram retries; lane back-pressure cap; per-IP and global lane caps; optional GEO allow-list
 //  - AES-CTR counter maths without BigInt; stream position is advanced synchronously (no ordering races)
 //  - frame reader tolerates frames split across WebSocket messages
-const VERSION = '6.8';
+const VERSION = '7.1';
+let IRAN = true; // set per request from env.IRAN in route(); on unless IRAN=0
 const enc = new TextEncoder();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -57,11 +70,16 @@ async function mint(cfg, kind, ttl) {
   const e = (Date.now() + ttl).toString(36).padStart(9, '0');
   return kind + e + b64u(new Uint8Array(await crypto.subtle.sign('HMAC', cfg.tk, enc.encode('t' + kind + e))));
 }
+const TOKOK = new Map(); // tokens already verified in this isolate (memory only); lanes of one session share a token
 async function valid(cfg, tok, kind) {
   if (typeof tok !== 'string' || tok.length !== 53 || tok[0] !== kind) return false;
-  const e = tok.slice(1, 10);
-  const mac = b64u(new Uint8Array(await crypto.subtle.sign('HMAC', cfg.tk, enc.encode('t' + kind + e))));
-  return same(mac, tok.slice(10)) && parseInt(e, 36) >= Date.now();
+  const exp = parseInt(tok.slice(1, 10), 36);
+  if (!(exp >= Date.now())) { TOKOK.delete(tok); return false; }
+  if (TOKOK.get(tok) === exp) return true;
+  const mac = b64u(new Uint8Array(await crypto.subtle.sign('HMAC', cfg.tk, enc.encode('t' + kind + tok.slice(1, 10)))));
+  const ok = same(mac, tok.slice(10));
+  if (ok) { if (TOKOK.size > 64) TOKOK.clear(); TOKOK.set(tok, exp); }
+  return ok;
 }
 
 /* ---------------- AES-CTR stream with a byte position ---------------- */
@@ -76,12 +94,13 @@ function addBlocks(iv, n) { // 128-bit big-endian counter + n
 }
 class Stream {
   constructor(key, iv) { this.key = key; this.iv = iv; this.pos = 0; this.ck = null; }
+  ready() { if (!this.ckp) this.ckp = crypto.subtle.importKey('raw', this.key, 'AES-CTR', false, ['encrypt']).then((k) => { this.ck = k; }); return this.ckp; }
   async run(data) {
     if (!data.length) return data;
-    if (!this.ck) this.ck = await crypto.subtle.importKey('raw', this.key, 'AES-CTR', false, ['encrypt']);
+    if (!this.ck) await this.ready();
     const off = this.pos % 16, blk = Math.floor(this.pos / 16);
     this.pos += data.length; // advance before awaiting so concurrent calls keep their order
-    const buf = new Uint8Array(off + data.length); buf.set(data, off);
+    let buf = data; if (off) { buf = new Uint8Array(off + data.length); buf.set(data, off); }
     const out = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-CTR', counter: addBlocks(this.iv, blk), length: 128 }, this.ck, buf));
     return off ? out.subarray(off) : out;
   }
@@ -124,7 +143,7 @@ let UPMS = 0;
 const upNote = (ms) => { UPMS = UPMS ? Math.round(UPMS * 0.8 + ms * 0.2) : ms; M.o = UPMS; };
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 // Hedged dial: attempt 1 now, attempt 2 and 3 start while the first is still pending (immediately when the previous one failed). First socket that opens wins, late ones are closed.
-// The hedge delays adapt to the measured open time (about 2x and 4x the average, never below 250 / 650 ms); before the first measurement they are a fixed 700 ms and 1.6 s, so a stalled first attempt on a cold worker is replaced sooner.
+// The hedge delays adapt to the measured open time (about 1.1x and 2.2x the average, never below 120 / 350 ms); before the first measurement they are a fixed 200 ms and 550 ms, so a stalled first attempt on a cold worker is replaced sooner.
 // This shortens the tail (a stalled first attempt is replaced sooner); it does not change the time of a normal, healthy connect.
 function dial(dc, media) {
   const url = `https://kws${dc}${media ? '-1' : ''}.web.telegram.org/apiws`;
@@ -143,8 +162,8 @@ function dial(dc, media) {
       });
     };
     launch();
-    const h1 = UPMS ? clamp(UPMS * 2, 250, 900) : 700, h2 = UPMS ? clamp(UPMS * 4, 650, 2200) : 1600;
-    timers.push(setTimeout(launch, h1), setTimeout(launch, h2), setTimeout(() => { if (!done) { end(); reject(new Error('timeout')); } }, 9000));
+    const h1 = UPMS ? clamp(UPMS * (IRAN ? 0.9 : 1.1), IRAN ? 100 : 120, 500) : (IRAN ? 150 : 200), h2 = UPMS ? clamp(UPMS * (IRAN ? 1.8 : 2.2), IRAN ? 300 : 350, 1200) : (IRAN ? 400 : 550);
+    timers.push(setTimeout(launch, h1), setTimeout(launch, h2), setTimeout(() => { if (!done) { end(); reject(new Error('timeout')); } }, IRAN ? 6000 : 7000));
   });
 }
 
@@ -152,8 +171,22 @@ function dial(dc, media) {
 // We start dialing the most likely DC the moment the lane opens and reuse that socket when the real handshake agrees (otherwise it is closed).
 const HOT = new Map();
 function hotKey() { let best = '2|0', n = -1; for (const [k, v] of HOT) if (v > n) { best = k; n = v; } return best; }
+function hotKeys() { const ks = [...HOT.entries()].sort((a, b) => b[1] - a[1]).map((x) => x[0]); for (const d of ['2|0', '4|0']) if (!ks.includes(d)) ks.push(d); return ks.slice(0, 2); } // DC2/DC4 (Amsterdam) cover most Iran accounts before anything is learned
 function hotSeen(k) { HOT.set(k, (HOT.get(k) || 0) + 1); if (HOT.size > 12 || (HOT.get(k) || 0) > 1e6) for (const [x, v] of HOT) HOT.set(x, v >> 1); }
-function specDial(key) { const [dc, m] = key.split('|'); const p = dial(Number(dc), m === '1'); p.catch(() => {}); return { key, p }; }
+function specDial(key) {
+  const [dc, m] = key.split('|');
+  const s = { key, at: Date.now(), dead: false, ready: false, p: null };
+  s.p = dial(Number(dc), m === '1').then((ws) => {
+    s.ready = true;
+    const die = () => { s.dead = true; };
+    try { ws.addEventListener('close', die); ws.addEventListener('error', die); } catch {}
+    return ws;
+  });
+  s.p.catch(() => { s.dead = true; });
+  return s;
+}
+const specFresh = (s) => !!s && !s.dead && Date.now() - s.at < 75000;
+const specSet = () => hotKeys().map(specDial);
 
 /* ---------------- usage self-report ---------------- */
 const M = { r: 0, b: 0, t: 0, o: 0 };
@@ -222,22 +255,30 @@ function decoy(host, path) {
 
 /* ---------------- bridge page (runs inside the Telegram app's private WebView) ---------------- */
 const BRIDGE = `(function(){'use strict';
-var BOOT=__BOOT__,SESS=__SESS__,POOL=__POOL__,P=window.TelegramWebProxy;
+var BOOT=__BOOT__,SESS=__SESS__,POOL=__POOL__,IRAN=__IRAN__,P=window.TelegramWebProxy;
 if(!P)return;
 var hm=(location.hash||'').match(/android=([A-Za-z0-9_-]{43})/),nonce=hm?hm[1]:'';
 try{history.replaceState(null,'','/')}catch(e){}
-var sess=null,lanes={},closed=false,up=0,down=0,pool=[],wn=0,lastUse=0;
+var sess=null,lanes={},closed=false,up=0,down=0,pool=[],wn=0,lastUse=0,refillT=0,warmFails=0;
 function rw(f,id){var u=f instanceof ArrayBuffer?new Uint8Array(f):f,b=new Uint8Array(u.length);b.set(u);b[1]=(id>>16)&255;b[2]=(id>>8)&255;b[3]=id&255;return b.buffer}
 function snd(L,f){try{L.ws.send(L.sid?rw(f,L.sid):f)}catch(e){}}
+function recent(){return Date.now()-lastUse<900000}
+function refill(){if(closed||!sess||!recent())return;while(pool.length<POOL)warm()}
+function scheduleRefill(d){if(refillT||closed)return;refillT=setTimeout(function(){refillT=0;refill()},d==null?200:d)}
 function warm(){
  if(closed||!sess||pool.length>=POOL)return;
- var sid=15728640+((++wn)&1048575),W={sid:sid,ws:null,open:false,t:0},ws;
- try{ws=new WebSocket('wss://'+location.host+'/api/v1/ws',['tproxy-lane-v1.'+sess+'.'+sid])}catch(e){return}
+ var sid=15728640+((++wn)&1048575),W={sid:sid,ws:null,open:false,t:0,k:0,born:Date.now(),ack:0,dead:false},ws;
+ try{ws=new WebSocket('wss://'+location.host+'/api/v1/ws',['tproxy-lane-v1.'+sess+'.'+sid])}catch(e){scheduleRefill(500);return}
  ws.binaryType='arraybuffer';W.ws=ws;pool.push(W);
- function gone(){var i=pool.indexOf(W);if(i>=0)pool.splice(i,1);clearTimeout(W.t)}
- ws.onopen=function(){W.open=true};ws.onclose=gone;ws.onerror=gone;
- W.t=setTimeout(function(){if(pool.indexOf(W)<0)return;gone();try{ws.close()}catch(e){}if(Date.now()-lastUse<120000)warm()},45000)}
-function take(){for(var i=0;i<pool.length;i++)if(pool[i].open){var W=pool.splice(i,1)[0];clearTimeout(W.t);return W}return null}
+ function gone(){if(W.dead)return;W.dead=true;var i=pool.indexOf(W);if(i>=0)pool.splice(i,1);clearTimeout(W.t);clearInterval(W.k);scheduleRefill(Math.min((IRAN?120:200)+warmFails*(IRAN?200:300),IRAN?2000:3000))}
+ function ping(){if(W.dead||!W.open)return;if(W.ack&&Date.now()-W.ack>(IRAN?30000:45000)){gone();try{ws.close()}catch(e){}return}try{ws.send(head(6,sid))}catch(e){gone()}}
+ ws.onopen=function(){W.open=true;W.ack=Date.now();warmFails=0;ping();W.k=setInterval(ping,IRAN?10000:15000)};
+ ws.onmessage=function(ev){if(typeof ev.data==='string')return;var b=new Uint8Array(ev.data);if(b[0]===6)W.ack=Date.now();else if(b[0]===3){gone();try{ws.close()}catch(e){}}};
+ ws.onclose=function(){if(!W.dead)warmFails++;gone()};ws.onerror=function(){if(!W.dead)warmFails++;gone()};
+ // staggered rotation (50-85 s) so the whole pool never expires at once; the replacement starts immediately
+ W.t=setTimeout(function(){if(pool.indexOf(W)<0)return;gone();try{ws.close()}catch(e){}},(IRAN?40000:50000)+(wn%6)*(IRAN?6000:7000))}
+function take(){var best=-1;for(var i=0;i<pool.length;i++){var W=pool[i];if(!W.open||W.dead)continue;if(W.ack&&Date.now()-W.ack>(IRAN?30000:45000))continue;if(best<0||W.ack>pool[best].ack||(W.ack===pool[best].ack&&W.born>pool[best].born))best=i}
+ if(best<0)return null;var T=pool.splice(best,1)[0];T.dead=true;clearTimeout(T.t);clearInterval(T.k);scheduleRefill(0);return T}
 function toApp(x){try{P.postMessage(x)}catch(e){}}
 function ctl(o){toApp(JSON.stringify(o))}
 function head(t,id){var b=new Uint8Array(8);b[0]=t;b[1]=(id>>16)&255;b[2]=(id>>8)&255;b[3]=id&255;return b.buffer}
@@ -246,7 +287,7 @@ function view(d){if(d instanceof ArrayBuffer)return new Uint8Array(d);if(ArrayBu
 function hello(f){
  fetch('/api/v1/session',{method:'POST',headers:{'Authorization':'Bearer '+BOOT,'Content-Type':'application/octet-stream'},body:f,mode:'same-origin',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer'})
  .then(function(r){if(r.status!==200)throw 0;sess=r.headers.get('X-Session-Token');if(!sess)throw 0;return r.arrayBuffer()})
- .then(function(b){toApp(b)}).catch(shutdown)}
+ .then(function(b){toApp(b);lastUse=Date.now();refill()}).catch(shutdown)}
 var fails=0;
 function lane(id,first){
  if(!sess||closed){shutdown();return}
@@ -262,7 +303,7 @@ function lane(id,first){
  function retry(){
   if(L.open||L.done||closed)return;
   if(++L.tries>3){if(++fails>=6)shutdown();else finish();return}
-  setTimeout(dial,[0,180,500,1100][L.tries])}
+  setTimeout(dial,(IRAN?[0,60,180,450]:[0,80,250,600])[L.tries])}
  // A handshake that hangs (lossy mobile network) never errors, so we race a second and third socket instead of waiting for the timeout: first one open wins.
  function dial(){
   if(L.done||closed||L.open)return;
@@ -276,11 +317,12 @@ function lane(id,first){
   ws.onmessage=function(ev){if(L.ws!==ws||typeof ev.data==='string')return;var b=new Uint8Array(ev.data);down+=b.length;toApp(ev.data);if(b[0]===3){L.done=true;try{ws.close()}catch(e){}delete lanes[id]}};
   ws.onclose=function(){if(L.ws===ws&&L.open){finish();return}lost()};
   ws.onerror=function(){if(!L.open)lost()}}
- setTimeout(dial,1800);setTimeout(dial,4200);
+ setTimeout(dial,IRAN?400:600);setTimeout(dial,IRAN?1000:1500);
  dial()}
 function frame(t,id,f){
+ lastUse=Date.now();if(sess)scheduleRefill(0);
  if(t===16){
-  if(SESS&&POOL&&f.length===9&&f[0]===16&&!(f[1]|f[2]|f[3])&&!(f[4]|f[5]|f[6])&&f[7]===1&&f[8]===1){sess=SESS;lastUse=Date.now();toApp(Uint8Array.of(17,0,0,0,0,0,0,0).buffer);warm();warm();warm();return}
+  if(SESS&&POOL&&f.length===9&&f[0]===16&&!(f[1]|f[2]|f[3])&&!(f[4]|f[5]|f[6])&&f[7]===1&&f[8]===1){sess=SESS;lastUse=Date.now();toApp(Uint8Array.of(17,0,0,0,0,0,0,0).buffer);for(var i=0;i<POOL;i++)warm();return}
   hello(f);return}
  if(t===6||id===0)return;
  var L=lanes[id];
@@ -292,16 +334,18 @@ function split(u){var o=0;while(o+8<=u.length){var t=u[o],id=(u[o+1]<<16)|(u[o+2
 P.onmessage=function(e){var d=e&&e.data!==undefined?e.data:e;
  if(typeof d==='string'){try{var c=JSON.parse(d);if(c&&c.t==='close')shutdown()}catch(x){}return}
  var u=view(d);if(u)split(u)};
-setInterval(function(){if(!closed&&sess){ctl({t:'traffic',up:up,down:down});up=0;down=0}},5000);
-if(SESS&&POOL){sess=SESS;lastUse=Date.now();warm();warm();warm()}
+setInterval(function(){if(!closed&&sess){ctl({t:'traffic',up:up,down:down});up=0;down=0;if(pool.length<POOL)scheduleRefill(0)}},5000);
+try{window.addEventListener('online',function(){warmFails=0;lastUse=Date.now();refill()});
+document.addEventListener('visibilitychange',function(){if(!document.hidden)refill()})}catch(e){}
+if(SESS&&POOL){sess=SESS;lastUse=Date.now();for(var i=0;i<POOL;i++)warm()}
 ctl({t:'tproxy-android-init',v:1,nonce:nonce});
 })();`;
 async function bridge(cfg, host, env) {
   const nonce = b64u(crypto.getRandomValues(new Uint8Array(18)));
-  const boot = await mint(cfg, 'b', 120000), fast = !!env && String(env.FASTBRIDGE) !== '0';
+  const boot = await mint(cfg, 'b', 120000), fast = !!env && String(env.FASTBRIDGE) !== '0', iran = !env || String(env.IRAN) !== '0';
   const csp = `default-src 'none'; base-uri 'none'; child-src 'none'; connect-src 'self' wss://${host}; font-src 'none'; form-action 'none'; frame-ancestors http://127.0.0.1:*; frame-src 'none'; img-src 'none'; manifest-src 'none'; media-src 'none'; object-src 'none'; script-src 'nonce-${nonce}'; style-src 'none'; worker-src 'none'; sandbox allow-same-origin allow-scripts`;
   const title = site(host.split(':')[0]).name;
-  const page = `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body><script nonce="${nonce}">${BRIDGE.replace('__BOOT__', JSON.stringify(boot)).replace('__SESS__', JSON.stringify(fast ? await mint(cfg, 's', 24 * 3600e3) : '')).replace('__POOL__', fast ? '3' : '0')}</script></body></html>`;
+  const page = `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body><script nonce="${nonce}">${BRIDGE.replace('__BOOT__', JSON.stringify(boot)).replace('__SESS__', JSON.stringify(fast ? await mint(cfg, 's', 24 * 3600e3) : '')).replace('__POOL__', fast ? (iran ? '8' : '6') : '0').replace('__IRAN__', iran ? '1' : '0')}</script></body></html>`;
   return html(200, page, { 'content-security-policy': csp, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-dns-prefetch-control': 'off' });
 }
 
@@ -326,11 +370,25 @@ class Lane {
     this.inb = new Uint8Array(0); this.opened = false; this.dead = false; this.started = false; this.firstOut = true;
     this.hold = new Uint8Array(0); this.clear = new Uint8Array(0); this.credit = 4194304; this.dq = []; this.dqBytes = 0;
     this.jobs = Promise.resolve(); this.downJobs = Promise.resolve();
-    this.spec = null;
-    this.idle = setTimeout(() => { if (!this.opened) this.stop(false); }, 75000);
+    this.spec = null; this.specAt = 0; this.specBusy = false;
+    // Pre-dial Telegram right away: warm-pool lanes sit idle until the app needs one, so by then the
+    // worker->Telegram socket is already open and only the MTProto handshake remains on the critical path.
+    if (String(env.FASTDIAL) !== '0' && String(env.REVERSE) !== '0') { this.spec = specSet(); this.specAt = Date.now(); }
+    this.armIdle();
     sock.addEventListener('message', (e) => this.onMessage(e));
     sock.addEventListener('close', () => this.stop(false));
     sock.addEventListener('error', () => this.stop(false));
+  }
+  armIdle() { clearTimeout(this.idle); this.idle = setTimeout(() => { if (!this.opened) this.stop(false); }, 120000); }
+  refreshSpec() {
+    if (this.dead || this.opened || this.specBusy) return;
+    if (String(this.env.FASTDIAL) === '0' || String(this.env.REVERSE) === '0') return;
+    if ((this.spec || []).some((x) => specFresh(x) && x.ready) && Date.now() - this.specAt < (IRAN ? 25000 : 35000)) return;
+    const old = this.spec; this.spec = specSet(); this.specAt = Date.now(); this.specBusy = true;
+    Promise.allSettled(this.spec.map((x) => x.p)).then(() => {
+      this.specBusy = false;
+      if (old) for (const x of old) x.p.then((w) => { try { w.close(1000); } catch {} }, () => {});
+    });
   }
   frame(t, pl) { const n = pl ? pl.length : 0, b = new Uint8Array(8 + n); b[0] = t; b[1] = (this.id >> 16) & 255; b[2] = (this.id >> 8) & 255; b[3] = this.id & 255; b.set(be32(n), 4); if (n) b.set(pl, 8); return b; }
   put(b) { try { this.sock.send(b); } catch {} }
@@ -342,7 +400,7 @@ class Lane {
     this.dropSpec();
     this.dq = []; this.release(); tick(this.env, this.ctx);
   }
-  dropSpec() { const s = this.spec; this.spec = null; if (s) s.p.then((w) => { try { w.close(1000); } catch {} }, () => {}); }
+  dropSpec(keep) { const arr = this.spec; this.spec = null; if (arr) for (const s of arr) if (s !== keep) s.p.then((w) => { try { w.close(1000); } catch {} }, () => {}); }
   pump() {
     while (this.dq.length && this.credit > 0) {
       const c = this.dq[0], n = Math.min(c.length, this.credit, 65536);
@@ -359,13 +417,14 @@ class Lane {
       const b = this.inb, t = b[0], sid = (b[1] << 16) | (b[2] << 8) | b[3], n = b[4] * 16777216 + ((b[5] << 16) | (b[6] << 8) | b[7]);
       if (sid !== this.id || n > MAX_FRAME) return this.stop(false);
       if (b.length < 8 + n) break;
-      const pl = b.slice(8, 8 + n); this.inb = b.subarray(8 + n);
+      const pl = b.subarray(8, 8 + n); this.inb = b.subarray(8 + n);
       this.dispatch(t, pl);
       if (this.dead) return;
     }
   }
   dispatch(t, pl) {
-    if (!this.opened) { if (t !== 1) return this.stop(false); this.opened = true; clearTimeout(this.idle); if (String(this.env.FASTDIAL) !== '0') this.spec = specDial(hotKey()); return tick(this.env, this.ctx, 1); }
+    if (t === 6) { if (!this.opened) { this.armIdle(); this.refreshSpec(); } return this.put(this.frame(6)); } // warm-lane keepalive from the bridge
+    if (!this.opened) { if (t !== 1) return this.stop(false); this.opened = true; clearTimeout(this.idle); if (String(this.env.FASTDIAL) !== '0' && String(this.env.REVERSE) !== '0' && !(this.spec || []).some(specFresh)) { this.dropSpec(); this.spec = specSet(); this.specAt = Date.now(); } return tick(this.env, this.ctx, 1); }
     if (t === 2) {
       this.jobs = this.jobs.then(async () => { if (this.dead) return; await this.feed(pl); this.put(this.frame(4, be32(pl.length))); }).catch(() => this.stop(true));
     } else if (t === 4 && pl.length === 4) {
@@ -374,26 +433,41 @@ class Lane {
   }
   async handshake(init) {
     const s16 = this.cfg.s16;
-    this.rx = new Stream(await sha(join(init.subarray(8, 40), s16)), init.slice(40, 56));
     const back = init.slice(8, 56).reverse();
-    this.tx = new Stream(await sha(join(back.subarray(0, 32), s16)), back.slice(32, 48));
-    const d = await this.rx.run(init);
+    const [rxKey, txKey] = await Promise.all([sha(join(init.subarray(8, 40), s16)), sha(join(back.subarray(0, 32), s16))]);
+    this.rx = new Stream(rxKey, init.slice(40, 56));
+    this.tx = new Stream(txKey, back.slice(32, 48));
+    const dp = this.rx.run(init); this.tx.ready(); const d = await dp;
     const tag = d.slice(56, 60); this.tag = hex(tag);
     if (!TAGS.has(this.tag)) throw new Error('tag');
     const raw = ((d[60] | (d[61] << 8)) << 16) >> 16, dc = Math.abs(raw);
     if (dc < 1 || dc > 5) throw new Error('dc');
     const i2 = makeInit(tag, raw);
     this.upTx = new Stream(i2.slice(8, 40), i2.slice(40, 56));
-    const e = await this.upTx.run(i2);
+    const ep = this.upTx.run(i2); this.upRx = null; const e = await ep;
     this.wire = i2.slice(); this.wire.set(e.subarray(56, 64), 56);
     const r2 = i2.slice(8, 56).reverse();
-    this.upRx = new Stream(r2.slice(0, 32), r2.slice(32, 48));
+    this.upRx = new Stream(r2.slice(0, 32), r2.slice(32, 48)); this.upRx.ready();
     const key = dc + '|' + (raw < 0 ? 1 : 0); hotSeen(key);
     let up;
-    if (this.spec && this.spec.key === key) { const s = this.spec; this.spec = null; try { up = await s.p; } catch { up = await dial(dc, raw < 0); } }
+    const hit = (this.spec || []).find((s) => s.key === key && specFresh(s));
+    if (hit && hit.ready && !hit.dead) { this.dropSpec(hit); up = await hit.p; }
+    else if (hit) {
+      // pre-connection still dialing (or silently dead): give it a short grace, race a fresh dial, close the loser
+      this.dropSpec(hit);
+      const sp = hit.p.then((w) => { if (hit.dead) throw new Error('stale'); return w; });
+      const dp = sleep(IRAN ? 150 : 250).then(() => dial(dc, raw < 0));
+      try { up = await Promise.race([sp, dp]); } catch { try { up = await dp; } catch { up = await sp; } }
+      const win = up;
+      sp.then((w) => { if (w !== win) try { w.close(1000); } catch {} }, () => {});
+      dp.then((w) => { if (w !== win) try { w.close(1000); } catch {} }, () => {});
+    }
     else { this.dropSpec(); up = await dial(dc, raw < 0); }
     if (this.dead) { try { up.close(1000); } catch {} throw new Error('gone'); }
     this.up = up;
+    // Reverse Proxy Method: send the MTProto init upstream now, in parallel with the client's first
+    // data packet still travelling to us, instead of waiting to glue it onto that packet.
+    if (String(this.env.REVERSE) !== '0') { try { up.send(this.wire); this.firstOut = false; } catch {} }
     up.addEventListener('message', (ev) => this.onUp(ev));
     up.addEventListener('close', () => this.stop(true));
     up.addEventListener('error', () => this.stop(true));
@@ -426,7 +500,7 @@ class Lane {
       const n = nextLen(this.clear, this.tag);
       if (n < 0) throw new Error('frame');
       if (!n) break;
-      const pkt = this.clear.slice(0, n); this.clear = this.clear.subarray(n);
+      const pkt = this.clear.subarray(0, n); this.clear = this.clear.subarray(n);
       const e = await this.upTx.run(pkt);
       this.up.send(this.firstOut ? join(this.wire, e) : e); this.firstOut = false;
     }
@@ -464,10 +538,11 @@ export default {
 };
 async function route(req, env, ctx) {
   const url = new URL(req.url), p = url.pathname, host = url.hostname.toLowerCase(), cfg = await conf(env);
+  IRAN = String(env.IRAN) !== '0';
   if (p === '/health') {
     const key = String(env.SECRET || '');
     if (key && !same(req.headers.get('x-k') || '', key)) return decoy(host, '/404');
-    return new Response(JSON.stringify({ ok: true, v: VERSION }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+    return new Response(JSON.stringify({ ok: true, v: VERSION, rev: String(env.REVERSE) !== '0', iran: String(env.IRAN) !== '0' }), { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
   }
   if (!cfg || !geoOk(req, env)) return decoy(host, p === '/' ? '/' : '/404');
   if (p.startsWith('/_t/')) { // ping probe for the panel's Ping Doctor: how long the worker needs to reach Telegram (owner secret in the path)
